@@ -55,20 +55,23 @@ jobs:
 
       - name: Free disk space (hosted runners only)
         if: runner.environment == 'github-hosted'
+        continue-on-error: true
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
           Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
-          wsl --shutdown 2> $null
-          $paths = @(
-            'C:\Android\android-sdk', 'C:\Program Files\dotnet', 'C:\Miniconda', 'C:\msys64',
-            '$env:USERPROFILE\.cargo', '$env:USERPROFILE\.rustup', 'C:\ProgramData\DockerDesktop',
-            'C:\Program Files\Google\Chrome*', 'C:\Program Files (x86)\Google\Chrome*',
-            'C:\Program Files\Mozilla Firefox*', 'C:\ProgramData\Package Cache'
-          )
-          foreach ($p in $paths) {
-            Remove-Item (Resolve-Path $p -ErrorAction SilentlyContinue) -Recurse -Force -ErrorAction SilentlyContinue
+          foreach ($p in @(
+              'C:\Android\android-sdk',
+              'C:\Program Files\dotnet',
+              'C:\msys64',
+              'C:\ProgramData\DockerDesktop',
+              'C:\ProgramData\Package Cache')) {
+            if (Test-Path -LiteralPath $p) {
+              Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+            }
           }
-          "Free on C: $([math]::Round((Get-PSDrive C).Free / 1GB, 1)) GB"
+          $free = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+          Write-Host "Free on C: $free GB"
 
       - name: Setup MSVC (x64)
         uses: ilammy/msvc-dev-cmd@v1
@@ -102,6 +105,23 @@ jobs:
         working-directory: Telegram\build\prepare
         run: |
           win.bat
+
+      - name: Prune libraries before caching (hosted runners only)
+        if: runner.environment == 'github-hosted' && steps.cache-libraries.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'Libraries\win64'
+          if (-not (Test-Path $root)) { exit 0 }
+          foreach ($pattern in @('src', 'build', 'test', 'tests', 'docs', 'examples', 'demos')) {
+            Get-ChildItem $root -Directory -Recurse -Filter $pattern -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notmatch '\\include\\' } |
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $size = [math]::Round((Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue |
+            Measure-Object Length -Sum).Sum / 1GB, 2)
+          Write-Host "Libraries after prune: $size GB"
 
       - name: Save Libraries cache (best effort)
         if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
