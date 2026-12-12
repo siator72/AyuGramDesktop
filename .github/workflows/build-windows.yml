@@ -1,0 +1,180 @@
+name: Build Windows x64
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner to build on (windows-latest needs ~6h+ and may hit the job limit)'
+        type: choice
+        default: windows-latest
+        options:
+          - windows-latest
+          - self-hosted
+      publish_release:
+        description: 'Publish a GitHub Release from this build'
+        type: boolean
+        default: true
+      release_tag:
+        description: 'Release tag (empty = auto: v<version>-build<run_number>)'
+        type: string
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (x64, Release)
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner) || 'windows-latest' }}
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $text = Get-Content 'Telegram/build/version' -Raw
+          if ($text -match 'AppVersionStr\s+(\S+)') {
+            "value=$($Matches[1])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "value=0.0.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Free disk space (hosted runners only)
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          wsl --shutdown 2> $null
+          $paths = @(
+            'C:\Android\android-sdk', 'C:\Program Files\dotnet', 'C:\Miniconda', 'C:\msys64',
+            '$env:USERPROFILE\.cargo', '$env:USERPROFILE\.rustup', 'C:\ProgramData\DockerDesktop',
+            'C:\Program Files\Google\Chrome*', 'C:\Program Files (x86)\Google\Chrome*',
+            'C:\Program Files\Mozilla Firefox*', 'C:\ProgramData\Package Cache'
+          )
+          foreach ($p in $paths) {
+            Remove-Item (Resolve-Path $p -ErrorAction SilentlyContinue) -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          "Free on C: $([math]::Round((Get-PSDrive C).Free / 1GB, 1)) GB"
+
+      - name: Setup MSVC (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: NuGet source
+        shell: cmd
+        run: |
+          if exist "%CD%\ThirdParty\NuGet\packages" nuget sources Add -Name LocalNuget -Source "%CD%\ThirdParty\NuGet\packages"
+
+      - name: Cache ThirdParty
+        id: cache-thirdparty
+        uses: actions/cache@v4
+        with:
+          path: ThirdParty
+          key: thirdparty-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Cache Libraries
+        id: cache-libraries
+        uses: actions/cache@v4
+        with:
+          path: Libraries\win64
+          key: libraries-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Prepare dependencies
+        if: steps.cache-libraries.outputs.cache-hit != 'true'
+        shell: cmd
+        timeout-minutes: 300
+        continue-on-error: true
+        working-directory: Telegram\build\prepare
+        run: |
+          win.bat
+
+      - name: Save Libraries cache (best effort)
+        if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Libraries\win64
+          key: libraries-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Configure
+        shell: cmd
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          set "AID=%API_ID%"
+          set "AHASH=%API_HASH%"
+          if "%AID%"=="" set "AID=17349"
+          if "%AHASH%"=="" set "AHASH=344583e45741c457fe1862106095a5eb"
+          cd Telegram
+          configure.bat x64 -D TDESKTOP_API_ID=%AID% -D TDESKTOP_API_HASH=%AHASH%
+
+      - name: Build
+        shell: cmd
+        run: |
+          cd Telegram
+          cmake --build out --config Release --target Telegram -- /m:4 /p:UseMultiToolTask=true /p:CL_MPCount=4
+
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          $app = 'Telegram\out\Release\AyuGram.exe'
+          if (-not (Test-Path $app)) { throw "Build output not found: $app" }
+          $dist = 'dist\AyuGram-Windows-x64'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item $app $dist
+          foreach ($extra in @('Updater.exe')) {
+            $p = "Telegram\out\Release\$extra"
+            if (Test-Path $p) { Copy-Item $p $dist }
+          }
+          if (Test-Path 'Telegram\out\Release\modules') {
+            Copy-Item 'Telegram\out\Release\modules' $dist -Recurse
+          }
+          @'
+          AyuGram Desktop (custom build)
+
+          - Portable build: run AyuGram.exe from this folder.
+          - The data folder (tdata) is created next to the executable.
+          '@ | Set-Content "$dist\README.txt"
+          $version = '${{ steps.version.outputs.value }}'
+          $zip = "dist\AyuGram-$version-x64.zip"
+          Compress-Archive -Path "$dist\*" -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Format-List Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AyuGram-${{ steps.version.outputs.value }}-x64
+          path: dist/*.zip
+          retention-days: 14
+
+      - name: Publish release
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number)) }}
+          name: AyuGram ${{ steps.version.outputs.value }} (x64)
+          body: |
+            Automated Windows x64 build of ${{ github.sha }}.
+            Version: ${{ steps.version.outputs.value }}
+            Commit: ${{ github.sha }}
+          files: dist/*.zip
+          draft: false
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

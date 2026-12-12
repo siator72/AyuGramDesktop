@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwindow.h"
 #include "main/main_session.h"
 #include "mtproto/mtproto_config.h"
+#include "ayu/features/download_all/ayu_download_all.h"
 #include "lang/lang_keys.h"
 #include "core/shortcuts.h"
 #include "core/application.h"
@@ -829,6 +830,26 @@ void TopBarWidget::paintStatus(
 		int top,
 		int availableWidth,
 		int outerWidth) {
+	if (const auto peer = _activeChat.key.peer()) {
+		const auto progress = AyuDownloadAll::Get(&session(), peer->id);
+		if (progress.active) {
+			const auto text = progress.enumerating
+				? (u"Scanning chat: "_q + QString::number(progress.total))
+				: (u"Downloading "_q
+					+ QString::number(progress.done)
+					+ u" / "_q
+					+ QString::number(progress.total));
+			_titlePeerText.setText(st::dialogsTextStyle, text);
+			p.setPen(st::historyStatusFgActive);
+			_titlePeerText.drawLeftElided(
+				p,
+				left,
+				top,
+				availableWidth,
+				outerWidth);
+			return;
+		}
+	}
 	using Section = Dialogs::EntryState::Section;
 	const auto section = _activeChat.section;
 	if (section == Section::Replies || section == Section::SavedSublist) {
@@ -942,6 +963,9 @@ void TopBarWidget::setActiveChat(
 		_titleNameVersion = 0;
 		_emojiInteractionSeen = nullptr;
 		_activeChatLifetime.destroy();
+		AyuDownloadAll::Updates(&session()) | rpl::on_next([=] {
+			update();
+		}, _activeChatLifetime);
 		if (const auto peer = _activeChat.key.peer()) {
 			session().changes().peerFlagsValue(
 				peer,

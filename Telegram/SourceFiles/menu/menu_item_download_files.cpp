@@ -40,12 +40,16 @@ namespace {
 using Documents = std::vector<std::pair<not_null<DocumentData*>, FullMsgId>>;
 using Photos = std::vector<std::pair<not_null<PhotoData*>, FullMsgId>>;
 
+// AyuGram: a text-only message (or one that is not loaded yet) used to
+// abort the whole collection, which hid 'Download selected' as soon as a
+// text post was part of the selection. Now such messages are skipped, so
+// the action stays available while at least one media remains.
 [[nodiscard]] bool Collected(
 		HistoryItem *item,
 		Documents &documents,
 		Photos &photos) {
 	if (!item) {
-		return false;
+		return true;
 	} else if (item->forbidsSaving()) {
 		return true;
 	} else if (const auto media = item->media()) {
@@ -57,7 +61,7 @@ using Photos = std::vector<std::pair<not_null<PhotoData*>, FullMsgId>>;
 			return true;
 		}
 	}
-	return false;
+	return true;
 }
 
 void AddAction(
