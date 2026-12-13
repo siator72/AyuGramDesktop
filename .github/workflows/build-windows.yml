@@ -196,6 +196,14 @@ jobs:
           if (-not (Test-Path $python)) { throw 'Failed to prepare ThirdParty python.' }
           Write-Host "ThirdParty python ready: $python"
 
+      - name: Cache build tree (out)
+        uses: actions/cache@v4
+        with:
+          path: out
+          key: out-x64-${{ github.sha }}
+          restore-keys: |
+            out-x64-
+
       - name: Configure
         shell: cmd
         env:
@@ -231,6 +239,13 @@ jobs:
         shell: cmd
         run: |
           cmake --build out --config Release --target Telegram -- /m:4 /p:UseMultiToolTask=true /p:CL_MPCount=4
+
+      - name: Save build tree cache (best effort)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: out
+          key: out-x64-${{ github.sha }}
 
       - name: Package portable build
         shell: pwsh
