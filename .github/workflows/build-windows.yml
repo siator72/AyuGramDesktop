@@ -230,7 +230,6 @@ jobs:
       - name: Build
         shell: cmd
         run: |
-          cd Telegram
           cmake --build out --config Release --target Telegram -- /m:4 /p:UseMultiToolTask=true /p:CL_MPCount=4
 
       - name: Package portable build
