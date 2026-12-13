@@ -173,25 +173,29 @@ jobs:
           path: Libraries\win64
           key: libraries-x64-v2-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
-      - name: Link Libraries to the expected parent path
+      - name: Prepare libraries and third-party layout
         shell: pwsh
         run: |
           $repo = $env:GITHUB_WORKSPACE
           $base = Split-Path $repo -Parent
-          foreach ($name in @('Libraries', 'ThirdParty')) {
-            $source = Join-Path $repo $name
-            if (-not (Test-Path $source)) {
-              Write-Host "Skip $name (not present in the workspace)"
-              continue
-            }
-            $target = Join-Path $base $name
-            if (-not (Test-Path $target)) {
-              cmd /c mklink /J "$target" "$source"
-              Write-Host "Junction created: $target -> $source"
-            } else {
-              Write-Host "Parent $name already present: $target"
-            }
+          $libs = Join-Path $repo 'Libraries'
+          if (-not (Test-Path $libs)) { throw 'Libraries folder is missing.' }
+          $parentLibs = Join-Path $base 'Libraries'
+          if (-not (Test-Path $parentLibs)) {
+            cmd /c mklink /J "$parentLibs" "$libs"
+            Write-Host "Junction created: $parentLibs -> $libs"
+          } else {
+            Write-Host "Parent Libraries already present: $parentLibs"
           }
+          $thirdParty = Join-Path $base 'ThirdParty'
+          $python = Join-Path $thirdParty 'python\Scripts\python.exe'
+          if (-not (Test-Path $python)) {
+            New-Item -ItemType Directory -Force -Path $thirdParty | Out-Null
+            Write-Host 'Creating a python venv where configure expects it...'
+            python -m venv (Join-Path $thirdParty 'python')
+          }
+          if (-not (Test-Path $python)) { throw 'Failed to prepare ThirdParty python.' }
+          Write-Host "ThirdParty python ready: $python"
 
       - name: Configure
         shell: cmd
