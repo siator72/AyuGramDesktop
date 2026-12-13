@@ -181,13 +181,20 @@ jobs:
             dir /b "Libraries\win64"
             exit /b 1
           )
+          echo [diag] cwd=%CD%
+          echo [diag] Qt cmake dir:
+          dir /b "%CD%\Libraries\win64\Qt-5.15.19\lib\cmake\Qt5"
+          echo [diag] Qt libs:
+          dir /b "%CD%\Libraries\win64\Qt-5.15.19\lib" | findstr /i "\.lib$"
+          set "QTDIR=%CD%\Libraries\win64\Qt-5.15.19"
           cd Telegram
           configure.bat x64 ^
             -D TDESKTOP_API_ID=%AID% ^
             -D TDESKTOP_API_HASH=%AHASH% ^
             -D DESKTOP_APP_USE_PACKAGED=OFF ^
             -D DESKTOP_APP_ENABLE_LTO=OFF ^
-            -D Qt5_DIR=%CD%\..\Libraries\win64\Qt-5.15.19\lib\cmake\Qt5
+            -D CMAKE_PREFIX_PATH=%QTDIR% ^
+            -D Qt5_DIR=%QTDIR%\lib\cmake\Qt5
 
       - name: Build
         shell: cmd
