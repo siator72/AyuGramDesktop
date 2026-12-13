@@ -97,8 +97,43 @@ jobs:
           path: Libraries\win64
           key: libraries-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
-      - name: Prepare dependencies
+      - name: Fetch prebuilt dependencies
+        id: deps
         if: steps.cache-libraries.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ vars.DEPS_RELEASE_TAG }}'
+          if ([string]::IsNullOrEmpty($tag)) { $tag = 'deps-v1' }
+          $dir = 'deps-parts'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-*' --dir $dir --clobber
+          $parts = @(Get-ChildItem $dir -Filter 'deps-*' | Sort-Object Name)
+          if ($parts.Count -lt 1) { throw 'No dependency archive downloaded.' }
+          $zip = Join-Path $dir 'deps.zip'
+          if ($parts.Count -eq 1 -and $parts[0].Extension -eq '.zip') {
+            $zip = $parts[0].FullName
+          } else {
+            $out = [System.IO.File]::Create($zip)
+            try {
+              foreach ($part in $parts) {
+                $in = [System.IO.File]::OpenRead($part.FullName)
+                try { $in.CopyTo($out, 1048576) } finally { $in.Dispose() }
+              }
+            } finally { $out.Dispose() }
+          }
+          New-Item -ItemType Directory -Force -Path 'Libraries\win64' | Out-Null
+          tar -xf $zip -C 'Libraries\win64'
+          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19')) { throw 'Qt missing after extraction.' }
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          "ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host 'Prebuilt dependencies unpacked.'
+
+      - name: Prepare dependencies
+        if: steps.cache-libraries.outputs.cache-hit != 'true' && steps.deps.outputs.ready != 'true'
         shell: cmd
         timeout-minutes: 300
         continue-on-error: true
@@ -107,7 +142,7 @@ jobs:
           win.bat
 
       - name: Prune libraries before caching (hosted runners only)
-        if: runner.environment == 'github-hosted' && steps.cache-libraries.outputs.cache-hit != 'true'
+        if: runner.environment == 'github-hosted' && steps.cache-libraries.outputs.cache-hit != 'true' && steps.deps.outputs.ready != 'true'
         continue-on-error: true
         shell: pwsh
         run: |
