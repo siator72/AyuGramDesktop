@@ -173,6 +173,20 @@ jobs:
           path: Libraries\win64
           key: libraries-x64-v2-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
+      - name: Link Libraries to the expected parent path
+        shell: pwsh
+        run: |
+          $repo = $env:GITHUB_WORKSPACE
+          $libs = Join-Path $repo 'Libraries'
+          if (-not (Test-Path $libs)) { throw 'Libraries folder is missing.' }
+          $parent = Join-Path (Split-Path $repo -Parent) 'Libraries'
+          if (-not (Test-Path $parent)) {
+            cmd /c mklink /J "$parent" "$libs"
+            Write-Host "Junction created: $parent -> $libs"
+          } else {
+            Write-Host "Parent Libraries already present: $parent"
+          }
+
       - name: Configure
         shell: cmd
         env:
