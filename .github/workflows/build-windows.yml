@@ -177,14 +177,20 @@ jobs:
         shell: pwsh
         run: |
           $repo = $env:GITHUB_WORKSPACE
-          $libs = Join-Path $repo 'Libraries'
-          if (-not (Test-Path $libs)) { throw 'Libraries folder is missing.' }
-          $parent = Join-Path (Split-Path $repo -Parent) 'Libraries'
-          if (-not (Test-Path $parent)) {
-            cmd /c mklink /J "$parent" "$libs"
-            Write-Host "Junction created: $parent -> $libs"
-          } else {
-            Write-Host "Parent Libraries already present: $parent"
+          $base = Split-Path $repo -Parent
+          foreach ($name in @('Libraries', 'ThirdParty')) {
+            $source = Join-Path $repo $name
+            if (-not (Test-Path $source)) {
+              Write-Host "Skip $name (not present in the workspace)"
+              continue
+            }
+            $target = Join-Path $base $name
+            if (-not (Test-Path $target)) {
+              cmd /c mklink /J "$target" "$source"
+              Write-Host "Junction created: $target -> $source"
+            } else {
+              Write-Host "Parent $name already present: $target"
+            }
           }
 
       - name: Configure
