@@ -95,7 +95,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Libraries\win64
-          key: libraries-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          key: libraries-x64-v2-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
       - name: Fetch prebuilt dependencies
         id: deps
@@ -110,8 +110,8 @@ jobs:
           if ([string]::IsNullOrEmpty($tag)) { $tag = 'deps-v1' }
           $dir = 'deps-parts'
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
-          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-*' --dir $dir --clobber
-          $parts = @(Get-ChildItem $dir -Filter 'deps-*' | Sort-Object Name)
+          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-win64.zip.part-*' --dir $dir --clobber
+          $parts = @(Get-ChildItem $dir -Filter 'deps-win64.zip.part-*' | Sort-Object Name)
           if ($parts.Count -lt 1) { throw 'No dependency archive downloaded.' }
           $zip = Join-Path $dir 'deps.zip'
           if ($parts.Count -eq 1 -and $parts[0].Extension -eq '.zip') {
@@ -127,7 +127,15 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path 'Libraries\win64' | Out-Null
           tar -xf $zip -C 'Libraries\win64'
-          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19')) { throw 'Qt missing after extraction.' }
+          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-extra.zip' --dir $dir --clobber
+          $extra = Join-Path $dir 'deps-extra.zip'
+          if (Test-Path $extra) {
+            tar -xf $extra -C 'Libraries\win64'
+            Write-Host 'Extra Qt pieces (qmake/moc/uic/rcc/mkspecs) unpacked.'
+          }
+          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19\bin\qmake.exe')) {
+            throw 'Qt bin/qmake.exe missing after extraction.'
+          }
           Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
           "ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host 'Prebuilt dependencies unpacked.'
@@ -163,7 +171,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: Libraries\win64
-          key: libraries-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          key: libraries-x64-v2-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
       - name: Configure
         shell: cmd
