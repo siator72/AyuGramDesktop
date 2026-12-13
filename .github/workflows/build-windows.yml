@@ -95,7 +95,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: Libraries\win64
-          key: libraries-x64-v2-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
       - name: Fetch prebuilt dependencies
         id: deps
@@ -127,11 +127,10 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path 'Libraries\win64' | Out-Null
           tar -xf $zip -C 'Libraries\win64'
-          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-extra.zip' --dir $dir --clobber
-          $extra = Join-Path $dir 'deps-extra.zip'
-          if (Test-Path $extra) {
-            tar -xf $extra -C 'Libraries\win64'
-            Write-Host 'Extra Qt pieces (qmake/moc/uic/rcc/mkspecs) unpacked.'
+          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-extra*.zip' --dir $dir --clobber
+          foreach ($extra in (Get-ChildItem $dir -Filter 'deps-extra*.zip' | Sort-Object Name)) {
+            tar -xf $extra.FullName -C 'Libraries\win64'
+            Write-Host "Unpacked supplementary archive $($extra.Name)"
           }
           if (-not (Test-Path 'Libraries\win64\Qt-5.15.19\bin\qmake.exe')) {
             throw 'Qt bin/qmake.exe missing after extraction.'
@@ -171,7 +170,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: Libraries\win64
-          key: libraries-x64-v2-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
       - name: Prepare libraries and third-party layout
         shell: pwsh
