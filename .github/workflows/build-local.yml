@@ -42,6 +42,8 @@ jobs:
           RESET_SOURCE: ${{ inputs.reset_source }}
         run: |
           set "GIT=G:\3.Working\AyuGramBuild\Tools\git\cmd\git.exe"
+          if exist "%REPO_DIR%\.git\index.lock" del /f /q "%REPO_DIR%\.git\index.lock"
+          if exist "%REPO_DIR%\.git\HEAD.lock" del /f /q "%REPO_DIR%\.git\HEAD.lock"
           if not exist "%REPO_DIR%\.git" exit /b 1
           "%GIT%" -C "%REPO_DIR%" fetch --depth 1 https://github.com/%GITHUB_REPOSITORY%.git dev
           if errorlevel 1 exit /b 1
