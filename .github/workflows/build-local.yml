@@ -37,21 +37,22 @@ jobs:
 
     steps:
       - name: Sync source (fetch deltas only)
-        shell: pwsh
+        shell: cmd
+        env:
+          RESET_SOURCE: ${{ inputs.reset_source }}
         run: |
-          $repo = $env:REPO_DIR
-          if (-not (Test-Path (Join-Path $repo '.git'))) { throw "Repository not found at $repo" }
-          git -C $repo fetch --depth 1 origin dev
-          if ($LASTEXITCODE -ne 0) { throw 'git fetch failed' }
-          $mode = '${{ inputs.reset_source }}'
-          if ($mode -eq 'false') {
-            Write-Host 'Keeping the local working tree as is.'
-          } else {
-            git -C $repo checkout -f FETCH_HEAD
-            if ($LASTEXITCODE -ne 0) { throw 'git checkout failed' }
-          }
-          git -C $repo log -1 --oneline
-          "SHA=${{ github.sha }}"
+          set "GIT=G:\3.Working\AyuGramBuild\Tools\git\cmd\git.exe"
+          if not exist "%REPO_DIR%\.git" exit /b 1
+          "%GIT%" -C "%REPO_DIR%" fetch --depth 1 https://github.com/%GITHUB_REPOSITORY%.git dev
+          if errorlevel 1 exit /b 1
+          if /i "%RESET_SOURCE%"=="false" (
+            echo Keeping the local working tree as is.
+          ) else (
+            "%GIT%" -C "%REPO_DIR%" checkout -f FETCH_HEAD
+            if errorlevel 1 exit /b 1
+          )
+          "%GIT%" -C "%REPO_DIR%" log -1 --oneline
+          echo Target commit: %GITHUB_SHA%
 
       - name: Read version
         id: version
