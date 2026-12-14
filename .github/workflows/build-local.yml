@@ -58,13 +58,13 @@ jobs:
 
       - name: Read version
         id: version
-        shell: pwsh
+        shell: powershell
         run: |
           $text = Get-Content (Join-Path $env:REPO_DIR 'Telegram\build\version') -Raw
           if ($text -match 'AppVersionStr\s+(\S+)') {
-            "value=$($Matches[1])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "value=$($Matches[1])" -Encoding utf8
           } else {
-            "value=0.0.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "value=0.0.0" -Encoding utf8
           }
 
       - name: Build (no network needed)
@@ -75,7 +75,7 @@ jobs:
           call "%AYU_ROOT%\Tools\run-build.cmd" Release %JOBS%
 
       - name: Package portable build
-        shell: pwsh
+        shell: powershell
         run: |
           $out = Join-Path $env:REPO_DIR 'out\Release'
           $app = Join-Path $out 'AyuGram.exe'
@@ -97,12 +97,12 @@ jobs:
           $zip = Join-Path $env:AYU_ROOT "dist\AyuGram-${{ steps.version.outputs.value }}-x64.zip"
           Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -CompressionLevel Optimal
           $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
-          "zip=$zip" >> $env:GITHUB_OUTPUT
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "zip=$zip" -Encoding utf8
           Write-Host "Package: $zip ($size MB)"
 
       - name: Publish release
         if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-        shell: pwsh
+        shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
