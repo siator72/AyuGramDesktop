@@ -127,17 +127,35 @@ jobs:
           }
           New-Item -ItemType Directory -Force -Path 'Libraries\win64' | Out-Null
           tar -xf $zip -C 'Libraries\win64'
-          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-extra*.zip' --dir $dir --clobber
-          foreach ($extra in (Get-ChildItem $dir -Filter 'deps-extra*.zip' | Sort-Object Name)) {
-            tar -xf $extra.FullName -C 'Libraries\win64'
-            Write-Host "Unpacked supplementary archive $($extra.Name)"
-          }
-          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19\bin\qmake.exe')) {
-            throw 'Qt bin/qmake.exe missing after extraction.'
+          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19')) {
+            throw 'Qt missing after extracting the main archive.'
           }
           Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
           "ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host 'Prebuilt dependencies unpacked.'
+
+      - name: Apply supplementary dependency archives
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ vars.DEPS_RELEASE_TAG }}'
+          if ([string]::IsNullOrEmpty($tag)) { $tag = 'deps-v1' }
+          $dir = 'deps-extra'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-extra*.zip' --dir $dir --clobber
+          $archives = @(Get-ChildItem $dir -Filter 'deps-extra*.zip' | Sort-Object Name)
+          if ($archives.Count -eq 0) { throw 'No supplementary dependency archives found.' }
+          New-Item -ItemType Directory -Force -Path 'Libraries\win64' | Out-Null
+          foreach ($archive in $archives) {
+            tar -xf $archive.FullName -C 'Libraries\win64'
+            Write-Host "Unpacked $($archive.Name)"
+          }
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19\bin\qmake.exe')) { throw 'Qt bin/qmake.exe missing.' }
+          if (-not (Test-Path 'Libraries\win64\openal-soft\build\RelWithDebInfo\OpenAL32.lib')) { throw 'OpenAL32.lib missing.' }
+          Write-Host 'Supplementary dependencies applied.'
 
       - name: Prepare dependencies
         if: steps.cache-libraries.outputs.cache-hit != 'true' && steps.deps.outputs.ready != 'true'
