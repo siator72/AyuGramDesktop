@@ -107,6 +107,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
           $version = '${{ steps.version.outputs.value }}'
           $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF -replace '^refs/tags/', '' } else { "v$version-build$env:GITHUB_RUN_NUMBER" }
           $zip = Join-Path $env:AYU_ROOT "dist\AyuGram-$version-x64.zip"
