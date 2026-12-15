@@ -126,8 +126,14 @@ jobs:
             $release = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers $headers
           }
           Write-Host "Release: $($release.html_url)"
-          $uploadUrl = ($release.upload_url -replace '\{.*\}$', '') + "?name=" + [uri]::EscapeDataString((Split-Path $zip -Leaf))
-          $curl = 'curl.exe'
-          & $curl -sS --fail -X POST -H "Authorization: Bearer $env:GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary "@$zip" $uploadUrl | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'Asset upload failed' }
-          Write-Host "Asset uploaded: $(Split-Path $zip -Leaf)"
+          $assetName = Split-Path $zip -Leaf
+          $uploadUrl = ($release.upload_url -replace '\{.*\}$', '') + "?name=" + [uri]::EscapeDataString($assetName)
+          $uploadHeaders = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            'Content-Type' = 'application/octet-stream'
+            'User-Agent' = 'ayu-local-runner'
+          }
+          Write-Host "Uploading $assetName ..."
+          $result = Invoke-WebRequest -Method Post -Uri $uploadUrl -Headers $uploadHeaders -InFile $zip -UseBasicParsing -TimeoutSec 1800
+          if ($result.StatusCode -ne 201) { throw "Asset upload failed with status $($result.StatusCode)" }
+          Write-Host "Asset uploaded: $assetName ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)"
