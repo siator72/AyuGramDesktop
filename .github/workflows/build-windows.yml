@@ -229,6 +229,9 @@ jobs:
           API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
           QT: 5.15.19
         run: |
+          set "use_x64_llvm="
+          set "use_x64_clang="
+          set "use_x64_llvm=false"
           set "AID=%API_ID%"
           set "AHASH=%API_HASH%"
           if "%AID%"=="" set "AID=17349"
@@ -259,6 +262,8 @@ jobs:
       - name: Build
         shell: cmd
         run: |
+          set "use_x64_llvm="
+          set "use_x64_clang="
           cmake --build out --config Release --target Telegram -- /m:4 /p:UseMultiToolTask=true /p:CL_MPCount=4
 
       - name: Save build tree cache (best effort)
