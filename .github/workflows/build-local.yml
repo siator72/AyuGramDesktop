@@ -1,0 +1,139 @@
+name: Build Windows x64 (local runner)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish a GitHub Release from this build'
+        type: boolean
+        default: true
+      jobs:
+        description: 'Parallel compile jobs (default 6)'
+        type: string
+        default: '6'
+      reset_source:
+        description: 'Force-reset the local checkout to origin/dev (discards local edits)'
+        type: boolean
+        default: true
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-local
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build on this PC (x64, Release)
+    runs-on: [self-hosted, ayu-local]
+    timeout-minutes: 150
+    env:
+      AYU_ROOT: G:\3.Working\AyuGramBuild
+      REPO_DIR: G:\3.Working\AyuGramBuild\tdesktop
+
+    steps:
+      - name: Sync source (fetch deltas only)
+        shell: cmd
+        env:
+          RESET_SOURCE: ${{ inputs.reset_source }}
+        run: |
+          set "GIT=G:\3.Working\AyuGramBuild\Tools\git\cmd\git.exe"
+          if exist "%REPO_DIR%\.git\index.lock" del /f /q "%REPO_DIR%\.git\index.lock"
+          if exist "%REPO_DIR%\.git\HEAD.lock" del /f /q "%REPO_DIR%\.git\HEAD.lock"
+          if not exist "%REPO_DIR%\.git" exit /b 1
+          "%GIT%" -C "%REPO_DIR%" fetch --depth 1 https://github.com/%GITHUB_REPOSITORY%.git dev
+          if errorlevel 1 exit /b 1
+          if /i "%RESET_SOURCE%"=="false" (
+            echo Keeping the local working tree as is.
+          ) else (
+            "%GIT%" -C "%REPO_DIR%" checkout -f FETCH_HEAD
+            if errorlevel 1 exit /b 1
+          )
+          "%GIT%" -C "%REPO_DIR%" log -1 --oneline
+          echo Target commit: %GITHUB_SHA%
+
+      - name: Read version
+        id: version
+        shell: powershell
+        run: |
+          $text = Get-Content (Join-Path $env:REPO_DIR 'Telegram\build\version') -Raw
+          if ($text -match 'AppVersionStr\s+(\S+)') {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "value=$($Matches[1])" -Encoding utf8
+          } else {
+            Add-Content -Path $env:GITHUB_OUTPUT -Value "value=0.0.0" -Encoding utf8
+          }
+
+      - name: Build (no network needed)
+        shell: cmd
+        run: |
+          set "JOBS=${{ inputs.jobs }}"
+          if "%JOBS%"=="" set "JOBS=6"
+          call "%AYU_ROOT%\Tools\run-build.cmd" Release %JOBS%
+
+      - name: Package portable build
+        shell: powershell
+        run: |
+          $out = Join-Path $env:REPO_DIR 'out\Release'
+          $app = Join-Path $out 'AyuGram.exe'
+          if (-not (Test-Path $app)) { throw "Build output not found: $app" }
+          $dist = Join-Path $env:AYU_ROOT "dist\AyuGram-Windows-x64"
+          if (Test-Path (Join-Path $env:AYU_ROOT 'dist')) {
+            Remove-Item (Join-Path $env:AYU_ROOT 'dist') -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item $app $dist
+          foreach ($extra in @('Updater.exe')) {
+            $p = Join-Path $out $extra
+            if (Test-Path $p) { Copy-Item $p $dist }
+          }
+          $modules = Join-Path $out 'modules'
+          if (Test-Path $modules) { Copy-Item $modules $dist -Recurse }
+          "AyuGram Desktop ${{ steps.version.outputs.value }} - portable build.`r`nRun AyuGram.exe from this folder." |
+            Set-Content (Join-Path $dist 'README.txt')
+          $zip = Join-Path $env:AYU_ROOT "dist\AyuGram-${{ steps.version.outputs.value }}-x64.zip"
+          Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -CompressionLevel Optimal
+          $size = [math]::Round((Get-Item $zip).Length / 1MB, 1)
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "zip=$zip" -Encoding utf8
+          Write-Host "Package: $zip ($size MB)"
+
+      - name: Publish release
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $version = '${{ steps.version.outputs.value }}'
+          $tag = if ($env:GITHUB_REF -like 'refs/tags/*') { $env:GITHUB_REF -replace '^refs/tags/', '' } else { "v$version-build$env:GITHUB_RUN_NUMBER" }
+          $zip = Join-Path $env:AYU_ROOT "dist\AyuGram-$version-x64.zip"
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'ayu-local-runner' }
+          $repo = $env:GITHUB_REPOSITORY
+          $body = @{
+            tag_name = $tag
+            name = "AyuGram $version (x64)"
+            body = "Automated Windows x64 build of $env:GITHUB_SHA on the self-hosted runner."
+            draft = $false
+            prerelease = ($tag -notmatch '^v\d+\.\d+\.\d+$')
+          } | ConvertTo-Json
+          try {
+            $release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$repo/releases" -Headers $headers -Body $body -ContentType 'application/json'
+          } catch {
+            $release = Invoke-RestMethod -Method Get -Uri "https://api.github.com/repos/$repo/releases/tags/$tag" -Headers $headers
+          }
+          Write-Host "Release: $($release.html_url)"
+          $assetName = Split-Path $zip -Leaf
+          $uploadUrl = ($release.upload_url -replace '\{.*\}$', '') + "?name=" + [uri]::EscapeDataString($assetName)
+          $uploadHeaders = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            'Content-Type' = 'application/octet-stream'
+            'User-Agent' = 'ayu-local-runner'
+          }
+          Write-Host "Uploading $assetName ..."
+          $result = Invoke-WebRequest -Method Post -Uri $uploadUrl -Headers $uploadHeaders -InFile $zip -UseBasicParsing -TimeoutSec 1800
+          if ($result.StatusCode -ne 201) { throw "Asset upload failed with status $($result.StatusCode)" }
+          Write-Host "Asset uploaded: $assetName ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB)"

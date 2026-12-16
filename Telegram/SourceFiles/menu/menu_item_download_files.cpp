@@ -47,7 +47,7 @@ using Photos = std::vector<std::pair<not_null<PhotoData*>, FullMsgId>>;
 		Documents &documents,
 		Photos &photos) {
 	if (!item) {
-		return false;
+		return true;
 	} else if (item->forbidsSaving()) {
 		return true;
 	} else if (const auto media = item->media()) {
@@ -59,7 +59,8 @@ using Photos = std::vector<std::pair<not_null<PhotoData*>, FullMsgId>>;
 			return true;
 		}
 	}
-	return false;
+	// AyuGram: text-only messages are skipped instead of aborting the collection.
+	return true;
 }
 
 void AddAction(

@@ -1,0 +1,334 @@
+name: Build Windows x64
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: 'Runner to build on (windows-latest needs ~6h+ and may hit the job limit)'
+        type: choice
+        default: windows-latest
+        options:
+          - windows-latest
+          - self-hosted
+      publish_release:
+        description: 'Publish a GitHub Release from this build'
+        type: boolean
+        default: true
+      release_tag:
+        description: 'Release tag (empty = auto: v<version>-build<run_number>)'
+        type: string
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (x64, Release)
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner) || 'windows-latest' }}
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $text = Get-Content 'Telegram/build/version' -Raw
+          if ($text -match 'AppVersionStr\s+(\S+)') {
+            "value=$($Matches[1])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "value=0.0.0" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          }
+
+      - name: Free disk space (hosted runners only)
+        if: runner.environment == 'github-hosted'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          foreach ($p in @(
+              'C:\Android\android-sdk',
+              'C:\Program Files\dotnet',
+              'C:\msys64',
+              'C:\ProgramData\DockerDesktop',
+              'C:\ProgramData\Package Cache')) {
+            if (Test-Path -LiteralPath $p) {
+              Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          $free = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+          Write-Host "Free on C: $free GB"
+
+      - name: Setup MSVC (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Force the MSVC linker (msvc-dev-cmd exports use_x64_llvm=true)
+        shell: pwsh
+        run: |
+          "use_x64_llvm=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "use_x64_clang=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "use_x64_llvm overridden to false for all following steps."
+
+      - name: NuGet source
+        shell: cmd
+        run: |
+          if exist "%CD%\ThirdParty\NuGet\packages" nuget sources Add -Name LocalNuget -Source "%CD%\ThirdParty\NuGet\packages"
+
+      - name: Cache ThirdParty
+        id: cache-thirdparty
+        uses: actions/cache@v4
+        with:
+          path: ThirdParty
+          key: thirdparty-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Cache Libraries
+        id: cache-libraries
+        uses: actions/cache@v4
+        with:
+          path: Libraries\win64
+          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Fetch prebuilt dependencies
+        id: deps
+        if: steps.cache-libraries.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ vars.DEPS_RELEASE_TAG }}'
+          if ([string]::IsNullOrEmpty($tag)) { $tag = 'deps-v1' }
+          $dir = 'deps-parts'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-win64.zip.part-*' --dir $dir --clobber
+          $parts = @(Get-ChildItem $dir -Filter 'deps-win64.zip.part-*' | Sort-Object Name)
+          if ($parts.Count -lt 1) { throw 'No dependency archive downloaded.' }
+          $zip = Join-Path $dir 'deps.zip'
+          if ($parts.Count -eq 1 -and $parts[0].Extension -eq '.zip') {
+            $zip = $parts[0].FullName
+          } else {
+            $out = [System.IO.File]::Create($zip)
+            try {
+              foreach ($part in $parts) {
+                $in = [System.IO.File]::OpenRead($part.FullName)
+                try { $in.CopyTo($out, 1048576) } finally { $in.Dispose() }
+              }
+            } finally { $out.Dispose() }
+          }
+          New-Item -ItemType Directory -Force -Path 'Libraries\win64' | Out-Null
+          tar -xf $zip -C 'Libraries\win64'
+          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19')) {
+            throw 'Qt missing after extracting the main archive.'
+          }
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          "ready=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host 'Prebuilt dependencies unpacked.'
+
+      - name: Apply supplementary dependency archives
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ vars.DEPS_RELEASE_TAG }}'
+          if ([string]::IsNullOrEmpty($tag)) { $tag = 'deps-v1' }
+          $dir = 'deps-extra'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $tag --repo ${{ github.repository }} --pattern 'deps-extra*.zip' --dir $dir --clobber
+          $archives = @(Get-ChildItem $dir -Filter 'deps-extra*.zip' | Sort-Object Name)
+          if ($archives.Count -eq 0) { throw 'No supplementary dependency archives found.' }
+          New-Item -ItemType Directory -Force -Path 'Libraries\win64' | Out-Null
+          foreach ($archive in $archives) {
+            tar -xf $archive.FullName -C 'Libraries\win64'
+            Write-Host "Unpacked $($archive.Name)"
+          }
+          Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path 'Libraries\win64\Qt-5.15.19\bin\qmake.exe')) { throw 'Qt bin/qmake.exe missing.' }
+          if (-not (Test-Path 'Libraries\win64\openal-soft\build\RelWithDebInfo\OpenAL32.lib')) { throw 'OpenAL32.lib missing.' }
+          Write-Host 'Supplementary dependencies applied.'
+
+      - name: Prepare dependencies
+        if: steps.cache-libraries.outputs.cache-hit != 'true' && steps.deps.outputs.ready != 'true'
+        shell: cmd
+        timeout-minutes: 300
+        continue-on-error: true
+        working-directory: Telegram\build\prepare
+        run: |
+          win.bat
+
+      - name: Prune libraries before caching (hosted runners only)
+        if: runner.environment == 'github-hosted' && steps.cache-libraries.outputs.cache-hit != 'true' && steps.deps.outputs.ready != 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'Libraries\win64'
+          if (-not (Test-Path $root)) { exit 0 }
+          foreach ($pattern in @('src', 'build', 'test', 'tests', 'docs', 'examples', 'demos')) {
+            Get-ChildItem $root -Directory -Recurse -Filter $pattern -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notmatch '\\include\\' } |
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          $size = [math]::Round((Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue |
+            Measure-Object Length -Sum).Sum / 1GB, 2)
+          Write-Host "Libraries after prune: $size GB"
+
+      - name: Save Libraries cache (best effort)
+        if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Libraries\win64
+          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Prepare libraries and third-party layout
+        shell: pwsh
+        run: |
+          $repo = $env:GITHUB_WORKSPACE
+          $base = Split-Path $repo -Parent
+          $libs = Join-Path $repo 'Libraries'
+          if (-not (Test-Path $libs)) { throw 'Libraries folder is missing.' }
+          $parentLibs = Join-Path $base 'Libraries'
+          if (-not (Test-Path $parentLibs)) {
+            cmd /c mklink /J "$parentLibs" "$libs"
+            Write-Host "Junction created: $parentLibs -> $libs"
+          } else {
+            Write-Host "Parent Libraries already present: $parentLibs"
+          }
+          $thirdParty = Join-Path $base 'ThirdParty'
+          $python = Join-Path $thirdParty 'python\Scripts\python.exe'
+          if (-not (Test-Path $python)) {
+            New-Item -ItemType Directory -Force -Path $thirdParty | Out-Null
+            Write-Host 'Creating a python venv where configure expects it...'
+            python -m venv (Join-Path $thirdParty 'python')
+          }
+          if (-not (Test-Path $python)) { throw 'Failed to prepare ThirdParty python.' }
+          Write-Host "ThirdParty python ready: $python"
+
+      - name: Cache build tree (out)
+        uses: actions/cache@v4
+        with:
+          path: out
+          key: out-x64-${{ github.sha }}
+          restore-keys: |
+            out-x64-
+
+      - name: Configure
+        shell: cmd
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+          QT: 5.15.19
+        run: |
+          set "use_x64_llvm="
+          set "use_x64_clang="
+          if exist "out\CMakeCache.txt" del /f /q "out\CMakeCache.txt"
+          if exist "out\CMakeFiles" rmdir /s /q "out\CMakeFiles"
+          if exist "out\Telegram\codegen" rmdir /s /q "out\Telegram\codegen"
+          set "AID=%API_ID%"
+          set "AHASH=%API_HASH%"
+          if "%AID%"=="" set "AID=17349"
+          if "%AHASH%"=="" set "AHASH=344583e45741c457fe1862106095a5eb"
+          if not exist "Libraries\win64\Qt-5.15.19\lib\cmake\Qt5\Qt5Config.cmake" (
+            echo [ERROR] Qt5Config.cmake is missing, the dependency archive is incomplete.
+            dir /b "Libraries\win64"
+            exit /b 1
+          )
+          echo [diag] cwd=%CD%
+          echo [diag] Qt cmake dir:
+          dir /b "%CD%\Libraries\win64\Qt-5.15.19\lib\cmake\Qt5"
+          echo [diag] Qt libs:
+          dir /b "%CD%\Libraries\win64\Qt-5.15.19\lib" | findstr /i "\.lib$"
+          set "QTDIR=%CD%\Libraries\win64\Qt-5.15.19"
+          cd Telegram
+          configure.bat x64 ^
+            -D TDESKTOP_API_ID=%AID% ^
+            -D TDESKTOP_API_HASH=%AHASH% ^
+            -D DESKTOP_APP_USE_PACKAGED=OFF ^
+            -D DESKTOP_APP_ENABLE_LTO=OFF ^
+            -D CMAKE_PREFIX_PATH=%QTDIR% ^
+            -D Qt5_DIR=%QTDIR%\lib\cmake\Qt5 ^
+            -D CMAKE_LINKER_TYPE=LLD ^
+            -D "CMAKE_EXE_LINKER_FLAGS=/DEBUG:NONE /FORCE:MULTIPLE" ^
+            -D "CMAKE_SHARED_LINKER_FLAGS=/DEBUG:NONE /FORCE:MULTIPLE"
+
+      - name: Build
+        shell: cmd
+        run: |
+          set "use_x64_llvm="
+          set "use_x64_clang="
+          cmake --build out --config Release --target Telegram -- /m:4 /p:UseMultiToolTask=true /p:CL_MPCount=4
+
+      - name: Save build tree cache (best effort)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: out
+          key: out-x64-${{ github.sha }}
+
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          $out = 'out\Release'
+          $app = Join-Path $out 'AyuGram.exe'
+          if (-not (Test-Path $app)) { throw "Build output not found: $app" }
+          $dist = 'dist\AyuGram-Windows-x64'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item $app $dist
+          foreach ($extra in @('Updater.exe')) {
+            $p = Join-Path $out $extra
+            if (Test-Path $p) { Copy-Item $p $dist }
+          }
+          if (Test-Path (Join-Path $out 'modules')) {
+            Copy-Item (Join-Path $out 'modules') $dist -Recurse
+          }
+          @'
+          AyuGram Desktop (custom build)
+
+          - Portable build: run AyuGram.exe from this folder.
+          - The data folder (tdata) is created next to the executable.
+          '@ | Set-Content "$dist\README.txt"
+          $version = '${{ steps.version.outputs.value }}'
+          $zip = "dist\AyuGram-$version-x64.zip"
+          Compress-Archive -Path "$dist\*" -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Format-List Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AyuGram-${{ steps.version.outputs.value }}-x64
+          path: dist/*.zip
+          retention-days: 14
+
+      - name: Publish release
+        if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || (inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number)) }}
+          name: AyuGram ${{ steps.version.outputs.value }} (x64)
+          body: |
+            Automated Windows x64 build of ${{ github.sha }}.
+            Version: ${{ steps.version.outputs.value }}
+            Commit: ${{ github.sha }}
+          files: dist/*.zip
+          draft: false
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          generate_release_notes: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

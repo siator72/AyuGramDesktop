@@ -9,6 +9,7 @@
 #include "api/api_sending.h"
 #include "apiwrap.h"
 #include "ayu/data/messages_storage.h"
+#include "ayu/features/download_all/ayu_download_all.h"
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/features/forward/ayu_forward_rich.h"
@@ -277,6 +278,26 @@ void AddAyuGramActions(
 		const Window::PeerMenuCallback &addCallback) {
 	if (!peerData) {
 		return;
+	}
+
+	if (peerData->isChat() || peerData->isChannel()) {
+		const auto active = AyuDownloadAll::Active(
+			&sessionController->session(),
+			peerData->id);
+		addCallback(Window::PeerMenuCallback::Args{
+			.text = active
+				? u"Stop downloading media"_q
+				: u"Download all media"_q,
+			.handler = [=] {
+				auto &session = sessionController->session();
+				if (AyuDownloadAll::Active(&session, peerData->id)) {
+					AyuDownloadAll::Cancel(&session, peerData->id);
+				} else {
+					AyuDownloadAll::Start(&session, peerData);
+				}
+			},
+			.icon = &st::menuIconDownload,
+		});
 	}
 
 	const auto &settings = AyuSettings::getInstance();
