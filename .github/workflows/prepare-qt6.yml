@@ -2,6 +2,11 @@ name: Prepare Qt6 dependencies (hosted)
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (windows-2022 ships MSVC 14.4x, which dav1d needs)
+        required: false
+        default: windows-2022
 
 permissions:
   contents: read
@@ -13,8 +18,8 @@ concurrency:
 jobs:
   prepare:
     name: Prepare dependencies (Qt 6.12.0)
-    runs-on: windows-latest
-    timeout-minutes: 350
+    runs-on: ${{ inputs.runner || 'windows-2022' }}
+    timeout-minutes: 355
 
     steps:
       - name: Checkout
@@ -39,13 +44,6 @@ jobs:
         with:
           arch: x64
 
-      - name: Cache ThirdParty
-        id: cache-thirdparty
-        uses: actions/cache@v4
-        with:
-          path: ThirdParty
-          key: thirdparty-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
-
       - name: Cache Libraries
         id: cache-libraries
         uses: actions/cache@v4
@@ -62,25 +60,22 @@ jobs:
         run: |
           win.bat
 
-      - name: Report prepared libs
-        if: always()
+      - name: Verify prepared libraries
+        id: verify
         shell: pwsh
         run: |
-          if (Test-Path 'Libraries\win64') {
-            Get-ChildItem 'Libraries\win64' -Directory | Select-Object -ExpandProperty Name
-            $s = (Get-ChildItem 'Libraries\win64' -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
-            "Libraries size: $([math]::Round($s/1GB,2)) GB"
-          } else { Write-Host 'Libraries folder missing' }
-
-      - name: Save ThirdParty cache
-        if: always() && steps.cache-thirdparty.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ThirdParty
-          key: thirdparty-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          $qt = Get-ChildItem 'Libraries\win64' -Directory -Filter 'Qt-6*' -ErrorAction SilentlyContinue
+          if (-not $qt) { Write-Host '::error::no Qt-6.x build under Libraries\win64'; Get-ChildItem 'Libraries\win64' -Directory | Select-Object -ExpandProperty Name; exit 1 }
+          foreach ($d in $qt) {
+            $cfg = Join-Path $d.FullName 'lib\cmake\Qt6\Qt6Config.cmake'
+            if (Test-Path $cfg) { "OK $($d.Name)"; $ok = $true }
+          }
+          if (-not $ok) { Write-Host '::error::Qt6Config.cmake missing'; exit 1 }
+          $s = (Get-ChildItem 'Libraries\win64' -Recurse -File | Measure-Object Length -Sum).Sum
+          "Libraries size: $([math]::Round($s/1GB,2)) GB"
 
       - name: Save Libraries cache
-        if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
+        if: always() && steps.verify.outcome == 'success' && steps.cache-libraries.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: Libraries\win64

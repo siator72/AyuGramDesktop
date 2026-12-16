@@ -6,7 +6,7 @@ on:
       runner:
         description: 'Runner to build on (windows-latest needs ~6h+ and may hit the job limit)'
         type: choice
-        default: windows-latest
+        default: windows-2022
         options:
           - windows-latest
           - self-hosted
@@ -32,7 +32,7 @@ concurrency:
 jobs:
   build:
     name: Build (x64, Release)
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner) || 'windows-latest' }}
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner) || 'windows-2022' }}
     timeout-minutes: 350
 
     steps:
