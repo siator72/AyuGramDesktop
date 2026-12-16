@@ -1,0 +1,87 @@
+name: Prepare Qt6 dependencies (hosted)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-deps
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare dependencies (Qt 6.12.0)
+    runs-on: windows-latest
+    timeout-minutes: 350
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Free disk space
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
+          foreach ($p in @('C:\Android\android-sdk','C:\Program Files\dotnet','C:\msys64','C:\ProgramData\DockerDesktop','C:\ProgramData\Package Cache')) {
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
+          }
+          "Free: $([math]::Round((Get-PSDrive C).Free/1GB,1)) GB"
+
+      - name: Setup MSVC (x64)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Cache ThirdParty
+        id: cache-thirdparty
+        uses: actions/cache@v4
+        with:
+          path: ThirdParty
+          key: thirdparty-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Cache Libraries
+        id: cache-libraries
+        uses: actions/cache@v4
+        with:
+          path: Libraries\win64
+          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Run prepare (win.bat)
+        if: steps.cache-libraries.outputs.cache-hit != 'true'
+        shell: cmd
+        timeout-minutes: 320
+        continue-on-error: true
+        working-directory: Telegram\build\prepare
+        run: |
+          win.bat
+
+      - name: Report prepared libs
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path 'Libraries\win64') {
+            Get-ChildItem 'Libraries\win64' -Directory | Select-Object -ExpandProperty Name
+            $s = (Get-ChildItem 'Libraries\win64' -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+            "Libraries size: $([math]::Round($s/1GB,2)) GB"
+          } else { Write-Host 'Libraries folder missing' }
+
+      - name: Save ThirdParty cache
+        if: always() && steps.cache-thirdparty.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ThirdParty
+          key: thirdparty-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+
+      - name: Save Libraries cache
+        if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: Libraries\win64
+          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
