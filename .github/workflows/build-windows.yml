@@ -285,17 +285,18 @@ jobs:
       - name: Package portable build
         shell: pwsh
         run: |
-          $app = 'Telegram\out\Release\AyuGram.exe'
+          $out = 'out\Release'
+          $app = Join-Path $out 'AyuGram.exe'
           if (-not (Test-Path $app)) { throw "Build output not found: $app" }
           $dist = 'dist\AyuGram-Windows-x64'
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item $app $dist
           foreach ($extra in @('Updater.exe')) {
-            $p = "Telegram\out\Release\$extra"
+            $p = Join-Path $out $extra
             if (Test-Path $p) { Copy-Item $p $dist }
           }
-          if (Test-Path 'Telegram\out\Release\modules') {
-            Copy-Item 'Telegram\out\Release\modules' $dist -Recurse
+          if (Test-Path (Join-Path $out 'modules')) {
+            Copy-Item (Join-Path $out 'modules') $dist -Recurse
           }
           @'
           AyuGram Desktop (custom build)
