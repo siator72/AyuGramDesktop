@@ -78,6 +78,13 @@ jobs:
         with:
           arch: x64
 
+      - name: Force the MSVC linker (msvc-dev-cmd exports use_x64_llvm=true)
+        shell: pwsh
+        run: |
+          "use_x64_llvm=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "use_x64_clang=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "use_x64_llvm overridden to false for all following steps."
+
       - name: NuGet source
         shell: cmd
         run: |
