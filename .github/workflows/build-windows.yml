@@ -233,6 +233,7 @@ jobs:
           set "use_x64_clang="
           if exist "out\CMakeCache.txt" del /f /q "out\CMakeCache.txt"
           if exist "out\CMakeFiles" rmdir /s /q "out\CMakeFiles"
+          if exist "out\Telegram\codegen" rmdir /s /q "out\Telegram\codegen"
           set "AID=%API_ID%"
           set "AHASH=%API_HASH%"
           if "%AID%"=="" set "AID=17349"
