@@ -52,7 +52,6 @@ jobs:
           key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
 
       - name: Run prepare (win.bat)
-        if: steps.cache-libraries.outputs.cache-hit != 'true'
         shell: cmd
         timeout-minutes: 320
         continue-on-error: true
