@@ -117,28 +117,6 @@ jobs:
           }
           if (-not $ok) { Write-Host '::error::Qt6Config.cmake missing'; exit 1 }
 
-      - name: Save Libraries cache (best effort)
-        if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: Libraries\win64
-          key: libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-${{ github.run_id }}
-
-      - name: Save ThirdParty cache (best effort)
-        if: always() && steps.cache-thirdparty.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ThirdParty
-          key: thirdparty-x64-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
-
-      - name: Cache build tree (out)
-        uses: actions/cache@v4
-        with:
-          path: tdesktop\out
-          key: out-x64-${{ github.sha }}
-          restore-keys: |
-            out-x64-
-
       - name: Configure
         shell: cmd
         working-directory: tdesktop
@@ -183,13 +161,6 @@ jobs:
           set "use_x64_llvm="
           set "use_x64_clang="
           cmake --build out --config Release --target Telegram -- /m:4 /p:UseMultiToolTask=true /p:CL_MPCount=4
-
-      - name: Save build tree cache (best effort)
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: tdesktop\out
-          key: out-x64-${{ github.sha }}
 
       - name: Package portable build
         shell: pwsh
