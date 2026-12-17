@@ -4,18 +4,19 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: 'Runner to build on (windows-latest needs ~6h+ and may hit the job limit)'
+        description: Runner to build on
         type: choice
         default: windows-2022
         options:
+          - windows-2022
           - windows-latest
           - self-hosted
       publish_release:
-        description: 'Publish a GitHub Release from this build'
+        description: Publish a GitHub Release from this build
         type: boolean
-        default: true
+        default: false
       release_tag:
-        description: 'Release tag (empty = auto: v<version>-build<run_number>)'
+        description: 'Release tag (empty = auto: build-<run_number>)'
         type: string
         default: ''
   push:
@@ -33,12 +34,13 @@ jobs:
   build:
     name: Build (x64, Release)
     runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.runner) || 'windows-2022' }}
-    timeout-minutes: 350
+    timeout-minutes: 355
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          path: tdesktop
           submodules: recursive
           fetch-depth: 1
 
@@ -46,7 +48,7 @@ jobs:
         id: version
         shell: pwsh
         run: |
-          $text = Get-Content 'Telegram/build/version' -Raw
+          $text = Get-Content 'tdesktop\Telegram\build\version' -Raw
           if ($text -match 'AppVersionStr\s+(\S+)') {
             "value=$($Matches[1])" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           } else {
@@ -60,18 +62,10 @@ jobs:
         run: |
           $ErrorActionPreference = 'Continue'
           Get-Service docker -ErrorAction SilentlyContinue | Stop-Service -ErrorAction SilentlyContinue
-          foreach ($p in @(
-              'C:\Android\android-sdk',
-              'C:\Program Files\dotnet',
-              'C:\msys64',
-              'C:\ProgramData\DockerDesktop',
-              'C:\ProgramData\Package Cache')) {
-            if (Test-Path -LiteralPath $p) {
-              Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue
-            }
+          foreach ($p in @('C:\Android\android-sdk','C:\Program Files\dotnet','C:\msys64','C:\ProgramData\DockerDesktop','C:\ProgramData\Package Cache')) {
+            if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
           }
-          $free = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
-          Write-Host "Free on C: $free GB"
+          "Free on D: $([math]::Round((Get-PSDrive D).Free/1GB,1)) GB"
 
       - name: Setup MSVC (x64)
         uses: ilammy/msvc-dev-cmd@v1
@@ -83,94 +77,63 @@ jobs:
         run: |
           "use_x64_llvm=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "use_x64_clang=false" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Write-Host "use_x64_llvm overridden to false for all following steps."
-
-      - name: NuGet source
-        shell: cmd
-        run: |
-          if exist "%CD%\ThirdParty\NuGet\packages" nuget sources Add -Name LocalNuget -Source "%CD%\ThirdParty\NuGet\packages"
 
       - name: Cache ThirdParty
         id: cache-thirdparty
         uses: actions/cache@v4
         with:
-          path: ThirdParty
-          key: thirdparty-x64-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          path: ${{ runner.workspace }}\ThirdParty
+          key: thirdparty-x64-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
 
       - name: Cache Libraries
         id: cache-libraries
         uses: actions/cache@v4
         with:
-          path: Libraries\win64
-          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          path: ${{ runner.workspace }}\Libraries\win64
+          key: libraries-x64-v3-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
+          restore-keys: |
+            libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-
 
       - name: Prepare dependencies
-        if: steps.cache-libraries.outputs.cache-hit != 'true' && steps.deps.outputs.ready != 'true'
         shell: cmd
-        timeout-minutes: 300
+        timeout-minutes: 320
         continue-on-error: true
-        working-directory: Telegram\build\prepare
+        working-directory: tdesktop\Telegram\build\prepare
+        env:
+          QT: 6.12.0
         run: |
           win.bat
 
-      - name: Prune libraries before caching (hosted runners only)
-        if: runner.environment == 'github-hosted' && steps.cache-libraries.outputs.cache-hit != 'true' && steps.deps.outputs.ready != 'true'
-        continue-on-error: true
+      - name: Verify libraries
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
-          $root = 'Libraries\win64'
-          if (-not (Test-Path $root)) { exit 0 }
-          foreach ($pattern in @('src', 'build', 'test', 'tests', 'docs', 'examples', 'demos')) {
-            Get-ChildItem $root -Directory -Recurse -Filter $pattern -ErrorAction SilentlyContinue |
-              Where-Object { $_.FullName -notmatch '\\include\\' } |
-              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          $libs = Join-Path $env:RUNNER_WORKSPACE 'Libraries\win64'
+          if (-not (Test-Path $libs)) { Write-Host '::error::Libraries folder missing'; exit 1 }
+          $qt = Get-ChildItem $libs -Directory -Filter 'Qt-6*' -ErrorAction SilentlyContinue
+          $ok = $false
+          foreach ($d in $qt) {
+            if (Test-Path (Join-Path $d.FullName 'lib\cmake\Qt6\Qt6Config.cmake')) { "OK $($d.Name)"; $ok = $true }
           }
-          $size = [math]::Round((Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue |
-            Measure-Object Length -Sum).Sum / 1GB, 2)
-          Write-Host "Libraries after prune: $size GB"
+          if (-not $ok) { Write-Host '::error::Qt6Config.cmake missing'; exit 1 }
 
       - name: Save Libraries cache (best effort)
         if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: Libraries\win64
-          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
-
-      - name: Prepare libraries and third-party layout
-        shell: pwsh
-        run: |
-          $repo = $env:GITHUB_WORKSPACE
-          $base = Split-Path $repo -Parent
-          $libs = Join-Path $repo 'Libraries'
-          if (-not (Test-Path $libs)) { throw 'Libraries folder is missing.' }
-          $parentLibs = Join-Path $base 'Libraries'
-          if (-not (Test-Path $parentLibs)) {
-            cmd /c mklink /J "$parentLibs" "$libs"
-            Write-Host "Junction created: $parentLibs -> $libs"
-          } else {
-            Write-Host "Parent Libraries already present: $parentLibs"
-          }
-          $thirdParty = Join-Path $base 'ThirdParty'
-          $python = Join-Path $thirdParty 'python\Scripts\python.exe'
-          if (-not (Test-Path $python)) {
-            New-Item -ItemType Directory -Force -Path $thirdParty | Out-Null
-            Write-Host 'Creating a python venv where configure expects it...'
-            python -m venv (Join-Path $thirdParty 'python')
-          }
-          if (-not (Test-Path $python)) { throw 'Failed to prepare ThirdParty python.' }
-          Write-Host "ThirdParty python ready: $python"
+          path: ${{ runner.workspace }}\Libraries\win64
+          key: libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-${{ github.run_id }}
 
       - name: Cache build tree (out)
         uses: actions/cache@v4
         with:
-          path: out
+          path: tdesktop\out
           key: out-x64-${{ github.sha }}
           restore-keys: |
             out-x64-
 
       - name: Configure
         shell: cmd
+        working-directory: tdesktop
         env:
           API_ID: ${{ secrets.TDESKTOP_API_ID }}
           API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
@@ -185,15 +148,15 @@ jobs:
           set "AHASH=%API_HASH%"
           if "%AID%"=="" set "AID=17349"
           if "%AHASH%"=="" set "AHASH=344583e45741c457fe1862106095a5eb"
+          set "WS=%CD%\.."
           set "QTDIR="
-          for /d %%D in ("%CD%\Libraries\win64\Qt-6*") do set "QTDIR=%%~fD"
+          for /d %%D in ("%WS%\Libraries\win64\Qt-6*") do set "QTDIR=%%~fD"
           if "%QTDIR%"=="" (
-            echo [ERROR] no Qt-6.x build found under Libraries\win64
-            dir /b "Libraries\win64"
+            echo [ERROR] no Qt-6.x build under "%WS%\Libraries\win64"
+            dir /b "%WS%\Libraries\win64"
             exit /b 1
           )
           echo [diag] QTDIR=%QTDIR%
-          if exist "%QTDIR%\lib\cmake\Qt6\Qt6Config.cmake" echo [diag] Qt6Config.cmake present
           cd Telegram
           configure.bat x64 ^
             -D TDESKTOP_API_ID=%AID% ^
@@ -207,6 +170,7 @@ jobs:
 
       - name: Build
         shell: cmd
+        working-directory: tdesktop
         run: |
           set "use_x64_llvm="
           set "use_x64_clang="
@@ -216,13 +180,13 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: out
+          path: tdesktop\out
           key: out-x64-${{ github.sha }}
 
       - name: Package portable build
         shell: pwsh
         run: |
-          $out = 'out\Release'
+          $out = 'tdesktop\out\Release'
           $app = Join-Path $out 'AyuGram.exe'
           if (-not (Test-Path $app)) { throw "Build output not found: $app" }
           $dist = 'dist\AyuGram-Windows-x64'
@@ -232,9 +196,7 @@ jobs:
             $p = Join-Path $out $extra
             if (Test-Path $p) { Copy-Item $p $dist }
           }
-          if (Test-Path (Join-Path $out 'modules')) {
-            Copy-Item (Join-Path $out 'modules') $dist -Recurse
-          }
+          if (Test-Path (Join-Path $out 'modules')) { Copy-Item (Join-Path $out 'modules') $dist -Recurse }
           @'
           AyuGram Desktop (custom build)
 

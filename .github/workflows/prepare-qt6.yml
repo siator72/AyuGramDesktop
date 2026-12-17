@@ -25,6 +25,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
+          path: tdesktop
           submodules: recursive
           fetch-depth: 1
 
@@ -37,45 +38,62 @@ jobs:
           foreach ($p in @('C:\Android\android-sdk','C:\Program Files\dotnet','C:\msys64','C:\ProgramData\DockerDesktop','C:\ProgramData\Package Cache')) {
             if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue }
           }
-          "Free: $([math]::Round((Get-PSDrive C).Free/1GB,1)) GB"
+          "Free before: $([math]::Round((Get-PSDrive D).Free/1GB,1)) GB on D:"
+          "Workspace root (parent of the repo): $env:RUNNER_WORKSPACE"
 
       - name: Setup MSVC (x64)
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
+      - name: Cache ThirdParty
+        id: cache-thirdparty
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.workspace }}\ThirdParty
+          key: thirdparty-x64-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
+
       - name: Cache Libraries
         id: cache-libraries
         uses: actions/cache@v4
         with:
-          path: Libraries\win64
-          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          path: ${{ runner.workspace }}\Libraries\win64
+          key: libraries-x64-v3-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
+          restore-keys: |
+            libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-
 
       - name: Run prepare (win.bat)
         shell: cmd
         timeout-minutes: 320
         continue-on-error: true
-        working-directory: Telegram\build\prepare
+        working-directory: tdesktop\Telegram\build\prepare
         run: |
           win.bat
 
       - name: Verify prepared libraries
-        id: verify
         shell: pwsh
         run: |
-          $qt = Get-ChildItem 'Libraries\win64' -Directory -Filter 'Qt-6*' -ErrorAction SilentlyContinue
-          if (-not $qt) { Write-Host '::error::no Qt-6.x build under Libraries\win64'; Get-ChildItem 'Libraries\win64' -Directory | Select-Object -ExpandProperty Name; exit 1 }
+          $libs = Join-Path $env:RUNNER_WORKSPACE 'Libraries\win64'
+          Write-Host "Looking in: $libs"
+          if (-not (Test-Path $libs)) { Write-Host '::error::Libraries folder missing'; exit 1 }
+          Get-ChildItem $libs -Directory | Select-Object -ExpandProperty Name
+          $qt = Get-ChildItem $libs -Directory -Filter 'Qt-6*' -ErrorAction SilentlyContinue
+          $ok = $false
           foreach ($d in $qt) {
-            $cfg = Join-Path $d.FullName 'lib\cmake\Qt6\Qt6Config.cmake'
-            if (Test-Path $cfg) { "OK $($d.Name)"; $ok = $true }
+            if (Test-Path (Join-Path $d.FullName 'lib\cmake\Qt6\Qt6Config.cmake')) { "OK $($d.Name)"; $ok = $true }
           }
           if (-not $ok) { Write-Host '::error::Qt6Config.cmake missing'; exit 1 }
-          $s = (Get-ChildItem 'Libraries\win64' -Recurse -File | Measure-Object Length -Sum).Sum
-          "Libraries size: $([math]::Round($s/1GB,2)) GB"
 
-      - name: Save Libraries cache
-        if: always() && steps.verify.outcome == 'success' && steps.cache-libraries.outputs.cache-hit != 'true'
+      - name: Save partial Libraries cache
+        if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: Libraries\win64
-          key: libraries-x64-v3-${{ hashFiles('Telegram/build/prepare/prepare.py') }}
+          path: ${{ runner.workspace }}\Libraries\win64
+          key: libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-${{ github.run_id }}
+
+      - name: Save ThirdParty cache
+        if: always() && steps.cache-thirdparty.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.workspace }}\ThirdParty
+          key: thirdparty-x64-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
