@@ -82,14 +82,14 @@ jobs:
         id: cache-thirdparty
         uses: actions/cache@v4
         with:
-          path: ${{ runner.workspace }}\ThirdParty
+          path: ThirdParty
           key: thirdparty-x64-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
 
       - name: Cache Libraries
         id: cache-libraries
         uses: actions/cache@v4
         with:
-          path: ${{ runner.workspace }}\Libraries\win64
+          path: Libraries\win64
           key: libraries-x64-v3-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
           restore-keys: |
             libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-
@@ -107,7 +107,7 @@ jobs:
       - name: Verify libraries
         shell: pwsh
         run: |
-          $libs = Join-Path $env:RUNNER_WORKSPACE 'Libraries\win64'
+          $libs = Join-Path $env:GITHUB_WORKSPACE 'Libraries\win64'
           if (-not (Test-Path $libs)) { Write-Host '::error::Libraries folder missing'; exit 1 }
           $qt = Get-ChildItem $libs -Directory -Filter 'Qt-6*' -ErrorAction SilentlyContinue
           $ok = $false
@@ -120,8 +120,15 @@ jobs:
         if: always() && steps.cache-libraries.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.workspace }}\Libraries\win64
+          path: Libraries\win64
           key: libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-${{ github.run_id }}
+
+      - name: Save ThirdParty cache (best effort)
+        if: always() && steps.cache-thirdparty.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ThirdParty
+          key: thirdparty-x64-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}
 
       - name: Cache build tree (out)
         uses: actions/cache@v4
