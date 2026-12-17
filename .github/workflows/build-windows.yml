@@ -95,6 +95,7 @@ jobs:
             libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-
 
       - name: Prepare dependencies
+        if: steps.cache-libraries.outputs.cache-hit != 'true'
         shell: cmd
         timeout-minutes: 320
         continue-on-error: true

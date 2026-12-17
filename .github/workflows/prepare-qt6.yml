@@ -70,6 +70,24 @@ jobs:
         run: |
           win.bat
 
+      - name: Prune libraries before caching
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $root = 'Libraries\win64'
+          if (-not (Test-Path $root)) { exit 0 }
+          $before = [math]::Round((Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB, 2)
+          foreach ($pattern in @('build', 'builddir*', 'src', 'test', 'tests', 'docs', 'examples', 'demos')) {
+            Get-ChildItem $root -Directory -Recurse -Filter $pattern -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -notmatch '\\include\\' } |
+              Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          Get-ChildItem $root -Recurse -File -Include *.pdb,*.obj,*.iobj,*.ipdb -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+          $after = [math]::Round((Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1GB, 2)
+          Write-Host "Libraries: $before GB -> $after GB"
+
       - name: Verify prepared libraries
         shell: pwsh
         run: |
