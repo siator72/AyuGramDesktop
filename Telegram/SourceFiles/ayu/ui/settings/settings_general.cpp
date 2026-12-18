@@ -302,7 +302,7 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		.toggledWhenAll = false,
 	});
 
-	builder.addSectionDivider();
+	ayu.addSectionDivider();
 	builder.addSubsectionTitle(rpl::single(u"Plus Mod"_q));
 
 	ayu.addSettingToggle({
