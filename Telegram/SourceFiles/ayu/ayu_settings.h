@@ -370,6 +370,7 @@ public:
 	[[nodiscard]] bool improveLinkPreviews() const { return _improveLinkPreviews.current(); }
 	[[nodiscard]] bool crashReporting() const { return _crashReporting.current(); }
 	[[nodiscard]] bool reduceNetworkActivity() const { return _reduceNetworkActivity.current(); }
+	[[nodiscard]] bool disableMediaPreload() const { return _disableMediaPreload.current(); }
 	[[nodiscard]] int avatarCorners() const { return _avatarCorners.current(); }
 	[[nodiscard]] bool singleCornerRadius() const { return _singleCornerRadius.current(); }
 	[[nodiscard]] bool streamerMode() const { return _streamerMode.current(); }
@@ -460,6 +461,7 @@ public:
 	void setTranslationProvider(TranslationProvider val);
 	void setAdaptiveCoverColor(bool val);
 	void setImproveLinkPreviews(bool val);
+	void setDisableMediaPreload(bool val);
 	void setCrashReporting(bool val);
 	void setReduceNetworkActivity(bool val);
 	void setAvatarCorners(int val);
@@ -747,6 +749,7 @@ private:
 	rpl::variable<TranslationProvider> _translationProvider = TranslationProvider::Telegram;
 	rpl::variable<bool> _adaptiveCoverColor = true;
 	rpl::variable<bool> _improveLinkPreviews = false;
+	rpl::variable<bool> _disableMediaPreload = false;
 	rpl::variable<bool> _crashReporting = true;
 	rpl::variable<bool> _reduceNetworkActivity = false;
 	rpl::variable<int> _avatarCorners = 23;
