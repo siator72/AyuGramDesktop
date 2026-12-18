@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat_filters.h"
 #include "data/data_community.h"
 #include "data/data_folder.h"
+#include "dialogs/dialogs_three_state_icon.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_game.h"
@@ -73,6 +74,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_boxes.h"
 #include "styles/style_calls.h"
 #include "styles/style_chat_helpers.h"
+#include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
 #include "styles/style_share_box.h"
 
@@ -218,6 +220,7 @@ private:
 
 	void refresh();
 
+	[[nodiscard]] bool isPinnedPeer(not_null<PeerData*> peer) const;
 	void rebuildOrderedIndex();
 	void showRowMenu(not_null<Chat*> chat);
 	[[nodiscard]] std::vector<int64> pinnedOrder() const;
@@ -1438,6 +1441,18 @@ void ShareBox::Inner::paintChat(
 	}
 	chat->checkbox.paint(p, x + photoLeft, y + photoTop, outerWidth);
 
+	if (isPinnedPeer(chat->peer)) {
+		const auto &icon = ThreeStateIcon(st::dialogsPinnedIcon, false, false);
+		const auto size = _st.item.checkbox.imageRadius * 2;
+		const auto area = style::rtlrect(
+			x + photoLeft + size - icon.width() + 2,
+			y + photoTop - icon.height() / 3,
+			icon.width(),
+			icon.height(),
+			width());
+		icon.paintInCenter(p, area);
+	}
+
 	if (chat->restriction) {
 		PaintRestrictionBadge(
 			p,
@@ -1982,6 +1997,17 @@ void ShareBox::Inner::applyChatFilter(FilterId id) {
 	refresh();
 }
 
+
+bool ShareBox::Inner::isPinnedPeer(not_null<PeerData*> peer) const {
+	const auto key = int64(peer->id.value);
+	const auto &order = AyuSettings::getInstance().sharePinnedOrder();
+	for (const auto i : order) {
+		if (i == key) {
+			return true;
+		}
+	}
+	return false;
+}
 
 std::vector<int64> ShareBox::Inner::pinnedOrder() const {
 	return AyuSettings::getInstance().sharePinnedOrder();
