@@ -1113,6 +1113,12 @@ void AyuSettings::setImproveLinkPreviews(bool val) {
 	save();
 }
 
+void AyuSettings::setDisableMediaPreload(bool val) {
+	if (_disableMediaPreload.current() == val) return;
+	_disableMediaPreload = val;
+	save();
+}
+
 void AyuSettings::setCrashReporting(bool val) {
 	if (_crashReporting.current() == val) return;
 	_crashReporting = val;
@@ -1242,6 +1248,7 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"translationProvider", s._translationProvider.current()},
 		{"adaptiveCoverColor", s._adaptiveCoverColor.current()},
 		{"improveLinkPreviews", s._improveLinkPreviews.current()},
+		{"disableMediaPreload", s._disableMediaPreload.current()},
 		{"crashReporting", s._crashReporting.current()},
 		{"reduceNetworkActivity", s._reduceNetworkActivity.current()},
 		{"avatarCorners", s._avatarCorners.current()},
@@ -1358,6 +1365,7 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._translationProvider = ValueOr(j, "translationProvider", defaults._translationProvider.current());
 	s._adaptiveCoverColor = ValueOr(j, "adaptiveCoverColor", defaults._adaptiveCoverColor.current());
 	s._improveLinkPreviews = ValueOr(j, "improveLinkPreviews", defaults._improveLinkPreviews.current());
+	s._disableMediaPreload = ValueOr(j, "disableMediaPreload", defaults._disableMediaPreload.current());
 	s._crashReporting = ValueOr(j, "crashReporting", defaults._crashReporting.current());
 	s._reduceNetworkActivity = ValueOr(j, "reduceNetworkActivity", defaults._reduceNetworkActivity.current());
 	s._avatarCorners = ValueOr(j, "avatarCorners", defaults._avatarCorners.current());

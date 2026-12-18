@@ -363,6 +363,7 @@ public:
 	[[nodiscard]] TranslationProvider translationProvider() const { return _translationProvider.current(); }
 	[[nodiscard]] bool adaptiveCoverColor() const { return _adaptiveCoverColor.current(); }
 	[[nodiscard]] bool improveLinkPreviews() const { return _improveLinkPreviews.current(); }
+	[[nodiscard]] bool disableMediaPreload() const { return _disableMediaPreload.current(); }
 	[[nodiscard]] bool crashReporting() const { return _crashReporting.current(); }
 	[[nodiscard]] bool reduceNetworkActivity() const { return _reduceNetworkActivity.current(); }
 	[[nodiscard]] int avatarCorners() const { return _avatarCorners.current(); }
@@ -455,6 +456,7 @@ public:
 	void setTranslationProvider(TranslationProvider val);
 	void setAdaptiveCoverColor(bool val);
 	void setImproveLinkPreviews(bool val);
+	void setDisableMediaPreload(bool val);
 	void setCrashReporting(bool val);
 	void setReduceNetworkActivity(bool val);
 	void setAvatarCorners(int val);
@@ -635,6 +637,8 @@ public:
 	[[nodiscard]] rpl::producer<bool> adaptiveCoverColorChanges() const { return _adaptiveCoverColor.changes(); }
 	[[nodiscard]] rpl::producer<bool> improveLinkPreviewsValue() const { return _improveLinkPreviews.value(); }
 	[[nodiscard]] rpl::producer<bool> improveLinkPreviewsChanges() const { return _improveLinkPreviews.changes(); }
+	[[nodiscard]] rpl::producer<bool> disableMediaPreloadValue() const { return _disableMediaPreload.value(); }
+	[[nodiscard]] rpl::producer<bool> disableMediaPreloadChanges() const { return _disableMediaPreload.changes(); }
 	[[nodiscard]] rpl::producer<bool> crashReportingValue() const { return _crashReporting.value(); }
 	[[nodiscard]] rpl::producer<bool> crashReportingChanges() const { return _crashReporting.changes(); }
 	[[nodiscard]] rpl::producer<bool> reduceNetworkActivityValue() const { return _reduceNetworkActivity.value(); }
@@ -741,6 +745,7 @@ private:
 	rpl::variable<TranslationProvider> _translationProvider = TranslationProvider::Telegram;
 	rpl::variable<bool> _adaptiveCoverColor = true;
 	rpl::variable<bool> _improveLinkPreviews = false;
+	rpl::variable<bool> _disableMediaPreload = false;
 	rpl::variable<bool> _crashReporting = true;
 	rpl::variable<bool> _reduceNetworkActivity = false;
 	rpl::variable<int> _avatarCorners = 23;

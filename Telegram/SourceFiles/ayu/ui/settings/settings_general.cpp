@@ -301,6 +301,16 @@ void BuildQoLToggles(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 		},
 		.toggledWhenAll = false,
 	});
+
+	builder.addSectionDivider();
+	builder.addSubsectionTitle(rpl::single(u"Plus Mod"_q));
+
+	ayu.addSettingToggle({
+		.id = u"plusmod/disableMediaPreload"_q,
+		.title = rpl::single(u"Media viewer: don't preload other album items"_q),
+		.getter = &AyuSettings::disableMediaPreload,
+		.setter = &AyuSettings::setDisableMediaPreload,
+	});
 }
 
 const auto kMeta = BuildHelper({

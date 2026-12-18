@@ -8444,8 +8444,14 @@ void OverlayWidget::preloadData(int delta) {
 	if (!_index) {
 		return;
 	}
-	auto from = *_index + (delta ? -delta : -1);
-	auto till = *_index + (delta ? delta * kPreloadCount : 1);
+	const auto single = (delta == 0)
+		&& AyuSettings::getInstance().disableMediaPreload();
+	auto from = single
+		? *_index
+		: (*_index + (delta ? -delta : -1));
+	auto till = single
+		? *_index
+		: (*_index + (delta ? delta * kPreloadCount : 1));
 	if (from > till) std::swap(from, till);
 
 	auto photos = base::flat_set<std::shared_ptr<Data::PhotoMedia>>();

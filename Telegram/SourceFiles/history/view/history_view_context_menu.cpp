@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "base/platform/base_platform_info.h"
 #include "base/qt/qt_key_modifiers.h"
+#include "base/base_file_utilities.h"
 #include "base/call_delayed.h"
 #include "base/unixtime.h"
 #include "boxes/delete_messages_box.h"
@@ -33,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/message_field.h" // FactcheckFieldIniter.
 #include "core/application.h"
 #include "core/click_handler_types.h"
+#include "core/core_settings.h"
 #include "core/file_utilities.h"
 #include "data/components/ephemeral_messages.h"
 #include "data/components/factchecks.h"
@@ -428,6 +430,38 @@ void ShowInFolder(not_null<DocumentData*> document) {
 	}
 }
 
+void AddDownloadDocumentNow(
+		not_null<Ui::PopupMenu*> menu,
+		not_null<HistoryItem*> item,
+		not_null<DocumentData*> document) {
+	if (document->forbidsFileSave()) {
+		return;
+	}
+	const auto contextId = item->fullId();
+	const auto folder = [&] {
+		const auto custom = Core::App().settings().downloadPath();
+		return custom.isEmpty()
+			? File::DefaultDownloadPath(&document->session())
+			: custom;
+	}();
+	if (folder.isEmpty()) {
+		return;
+	}
+	auto name = base::FileNameFromUserString(document->filename());
+	if (name.isEmpty()) {
+		name = u"file_"_q + QString::number(contextId.msg.bare) + u".dat"_q;
+	}
+	const auto path = folder
+		+ u"/"_q
+		+ QString::number(contextId.msg.bare)
+		+ u"_"_q
+		+ name;
+	const auto save = [=] {
+		document->save(contextId, path, LoadFromCloudOrLocal, false);
+	};
+	menu->addAction(u"Download"_q, crl::guard(menu, save), &st::menuIconDownload);
+}
+
 void AddDocumentActions(
 		not_null<Ui::PopupMenu*> menu,
 		not_null<DocumentData*> document,
@@ -517,6 +551,11 @@ void AddDocumentActions(
 				menu->st().menu,
 				Menu::RateTranscribeCallbackFactory(item)));
 		}
+	}
+	if (item
+		&& !list->hasCopyMediaRestriction(item)
+		&& !ItemHasTtl(item)) {
+		AddDownloadDocumentNow(menu, item, document);
 	}
 	AddSaveDocumentAction(menu, item, document, list);
 	AddCopyFilename(
