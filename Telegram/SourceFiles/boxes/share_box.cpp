@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_premium.h"
 #include "apiwrap.h"
 #include "base/call_delayed.h"
+#include "base/unique_qptr.h"
 #include "base/qthelp_url.h"
 #include "base/random.h"
 #include "boxes/peer_list_controllers.h"
@@ -78,7 +79,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
 
+#include <set>
+
 // AyuGram includes
+#include "ayu/ayu_settings.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/utils/qt_key_modifiers_extended.h"
 
@@ -144,6 +148,7 @@ protected:
 	void leaveEventHook(QEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
+	void contextMenuEvent(QContextMenuEvent *e) override;
 	void resizeEvent(QResizeEvent *e) override;
 
 private:
@@ -176,7 +181,7 @@ private:
 
 	[[nodiscard]] bool hasStoryRepost() const {
 		return _hasStoryRepost
-			&& _chatsIndexed.get() == _defaultChatsIndexed.get()
+			&& !_currentFilterId
 			&& _filter.isEmpty();
 	}
 	[[nodiscard]] QRect storyRepostRect() const;
@@ -213,6 +218,11 @@ private:
 
 	void refresh();
 
+	void rebuildOrderedIndex();
+	void showRowMenu(not_null<Chat*> chat);
+	[[nodiscard]] std::vector<int64> pinnedOrder() const;
+	void setPinnedOrder(std::vector<int64> order);
+
 	const Descriptor &_descriptor;
 	const std::shared_ptr<Ui::Show> _show;
 	const style::PeerList &_st;
@@ -233,6 +243,9 @@ private:
 	not_null<Dialogs::IndexedList*> _chatsIndexed;
 	QString _filter;
 	std::vector<not_null<Dialogs::Row*>> _filtered;
+	std::unique_ptr<Dialogs::IndexedList> _orderedChatsIndexed;
+	base::unique_qptr<Ui::PopupMenu> _rowMenu;
+	FilterId _currentFilterId = 0;
 
 	std::map<not_null<PeerData*>, std::unique_ptr<Chat>> _dataMap;
 	std::vector<not_null<Data::Thread*>> _selected;
@@ -1019,6 +1032,11 @@ ShareBox::Inner::Inner(
 		addList(folder->chatsList()->indexed());
 	}
 	addList(_descriptor.session->data().contactsNoChatsList());
+
+	rebuildOrderedIndex();
+	if (_orderedChatsIndexed) {
+		_chatsIndexed = _orderedChatsIndexed.get();
+	}
 
 	_filter = u"a"_q;
 	updateFilter();
@@ -1928,8 +1946,11 @@ rpl::producer<> ShareBox::Inner::searchRequests() const {
 
 void ShareBox::Inner::applyChatFilter(FilterId id) {
 	setActive(-1);
+	_currentFilterId = id;
 	if (!id) {
-		_chatsIndexed = _defaultChatsIndexed.get();
+		_chatsIndexed = _orderedChatsIndexed
+			? _orderedChatsIndexed.get()
+			: _defaultChatsIndexed.get();
 	} else {
 		_customChatsIndexed = std::make_unique<Dialogs::IndexedList>(
 			Dialogs::SortMode::Add);
@@ -1959,6 +1980,122 @@ void ShareBox::Inner::applyChatFilter(FilterId id) {
 		d_byUsernameFiltered.clear();
 	}
 	refresh();
+}
+
+
+std::vector<int64> ShareBox::Inner::pinnedOrder() const {
+	return AyuSettings::getInstance().sharePinnedOrder();
+}
+
+void ShareBox::Inner::setPinnedOrder(std::vector<int64> order) {
+	AyuSettings::getInstance().setSharePinnedOrder(std::move(order));
+	rebuildOrderedIndex();
+	applyChatFilter(_currentFilterId);
+}
+
+void ShareBox::Inner::rebuildOrderedIndex() {
+	_orderedChatsIndexed = nullptr;
+	const auto order = pinnedOrder();
+	if (order.empty()) {
+		return;
+	}
+	const auto base = _defaultChatsIndexed.get();
+	auto byPeer = std::map<uint64, History*>();
+	for (const auto &row : base->all()) {
+		if (const auto history = row->history()) {
+			byPeer.emplace(history->peer->id.value, history);
+		}
+	}
+	auto used = std::set<History*>();
+	_orderedChatsIndexed = std::make_unique<Dialogs::IndexedList>(
+		Dialogs::SortMode::Add);
+	const auto add = [&](not_null<History*> history) {
+		if (used.insert(history.get()).second) {
+			_orderedChatsIndexed->addToEnd(history);
+		}
+	};
+	for (const auto key : order) {
+		const auto i = byPeer.find(uint64(key));
+		if (i != end(byPeer)) {
+			add(i->second);
+		}
+	}
+	for (const auto &row : base->all()) {
+		if (const auto history = row->history()) {
+			add(history);
+		}
+	}
+}
+
+void ShareBox::Inner::contextMenuEvent(QContextMenuEvent *e) {
+	updateUpon(e->pos());
+	const auto chat = getChatAtIndex(_upon);
+	if (!chat) {
+		return;
+	}
+	showRowMenu(chat);
+}
+
+void ShareBox::Inner::showRowMenu(not_null<Chat*> chat) {
+	const auto key = int64(chat->peer->id.value);
+	const auto order = pinnedOrder();
+	auto position = -1;
+	for (auto i = 0, count = int(order.size()); i != count; ++i) {
+		if (order[i] == key) {
+			position = i;
+			break;
+		}
+	}
+	const auto pinned = (position >= 0);
+	_rowMenu = nullptr;
+	_rowMenu = base::make_unique_q<Ui::PopupMenu>(
+		this,
+		st::popupMenuWithIcons);
+	_rowMenu->addAction(pinned ? u"Unpin"_q : u"Pin to top"_q, crl::guard(this, [=] {
+		auto next = pinnedOrder();
+		auto found = false;
+		for (auto i = next.begin(); i != next.end();) {
+			if (*i == key) {
+				i = next.erase(i);
+				found = true;
+			} else {
+				++i;
+			}
+		}
+		if (!found) {
+			next.insert(next.begin(), key);
+		}
+		setPinnedOrder(std::move(next));
+	}));
+	if (pinned) {
+		const auto move = [=](int delta) {
+			auto next = pinnedOrder();
+			auto from = -1;
+			for (auto i = 0, count = int(next.size()); i != count; ++i) {
+				if (next[i] == key) {
+					from = i;
+					break;
+				}
+			}
+			const auto to = from + delta;
+			if (from < 0 || to < 0 || to >= int(next.size())) {
+				return;
+			}
+			std::swap(next[from], next[to]);
+			setPinnedOrder(std::move(next));
+		};
+		_rowMenu->addAction(u"Move up"_q, crl::guard(this, [=] {
+			move(-1);
+		}));
+		_rowMenu->addAction(u"Move down"_q, crl::guard(this, [=] {
+			move(1);
+		}));
+	}
+	_rowMenu->addSeparator();
+	_rowMenu->addAction(u"Reset order"_q, crl::guard(this, [=] {
+		setPinnedOrder({});
+	}));
+	_rowMenu->popup(QCursor::pos());
 }
 
 void ShareBox::Inner::peopleReceived(

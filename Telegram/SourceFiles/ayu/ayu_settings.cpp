@@ -579,6 +579,12 @@ void AyuSettings::validate() {
 	}
 }
 
+void AyuSettings::setSharePinnedOrder(std::vector<int64> val) {
+	if (_sharePinnedOrder == val) return;
+	_sharePinnedOrder = std::move(val);
+	save();
+}
+
 void AyuSettings::setSaveDeletedMessages(bool val) {
 	if (_saveDeletedMessages.current() == val) return;
 	_saveDeletedMessages = val;
@@ -1113,12 +1119,6 @@ void AyuSettings::setImproveLinkPreviews(bool val) {
 	save();
 }
 
-void AyuSettings::setDisableMediaPreload(bool val) {
-	if (_disableMediaPreload.current() == val) return;
-	_disableMediaPreload = val;
-	save();
-}
-
 void AyuSettings::setCrashReporting(bool val) {
 	if (_crashReporting.current() == val) return;
 	_crashReporting = val;
@@ -1165,6 +1165,7 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"saveMessagesHistory", s._saveMessagesHistory.current()},
 		{"saveForBots", s._saveForBots.current()},
 		{"shadowBanIds", s._shadowBanIds},
+		{"sharePinnedOrder", s._sharePinnedOrder},
 		{"filtersEnabled", s._filtersEnabled.current()},
 		{"filtersEnabledInChats", s._filtersEnabledInChats.current()},
 		{"hideFromBlocked", s._hideFromBlocked.current()},
@@ -1248,7 +1249,6 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"translationProvider", s._translationProvider.current()},
 		{"adaptiveCoverColor", s._adaptiveCoverColor.current()},
 		{"improveLinkPreviews", s._improveLinkPreviews.current()},
-		{"disableMediaPreload", s._disableMediaPreload.current()},
 		{"crashReporting", s._crashReporting.current()},
 		{"reduceNetworkActivity", s._reduceNetworkActivity.current()},
 		{"avatarCorners", s._avatarCorners.current()},
@@ -1282,6 +1282,7 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._saveMessagesHistory = ValueOr(j, "saveMessagesHistory", defaults._saveMessagesHistory.current());
 	s._saveForBots = ValueOr(j, "saveForBots", defaults._saveForBots.current());
 	s._shadowBanIds = ValueOr(j, "shadowBanIds", defaults._shadowBanIds);
+	s._sharePinnedOrder = ValueOr(j, "sharePinnedOrder", defaults._sharePinnedOrder);
 	s._filtersEnabled = ValueOr(j, "filtersEnabled", defaults._filtersEnabled.current());
 	s._filtersEnabledInChats = ValueOr(j, "filtersEnabledInChats", defaults._filtersEnabledInChats.current());
 	s._hideFromBlocked = ValueOr(j, "hideFromBlocked", defaults._hideFromBlocked.current());
@@ -1365,7 +1366,6 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._translationProvider = ValueOr(j, "translationProvider", defaults._translationProvider.current());
 	s._adaptiveCoverColor = ValueOr(j, "adaptiveCoverColor", defaults._adaptiveCoverColor.current());
 	s._improveLinkPreviews = ValueOr(j, "improveLinkPreviews", defaults._improveLinkPreviews.current());
-	s._disableMediaPreload = ValueOr(j, "disableMediaPreload", defaults._disableMediaPreload.current());
 	s._crashReporting = ValueOr(j, "crashReporting", defaults._crashReporting.current());
 	s._reduceNetworkActivity = ValueOr(j, "reduceNetworkActivity", defaults._reduceNetworkActivity.current());
 	s._avatarCorners = ValueOr(j, "avatarCorners", defaults._avatarCorners.current());
