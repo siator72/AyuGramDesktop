@@ -591,6 +591,7 @@ struct Message::FromNameStatus {
 struct Message::RightAction {
 	std::unique_ptr<Ui::RippleAnimation> ripple;
 	ClickHandlerPtr link;
+	ClickHandlerPtr saveLink;
 	QPoint lastPoint;
 	std::unique_ptr<SecondRightAction> second;
 };
@@ -6149,7 +6150,11 @@ std::optional<QSize> Message::rightActionSize() const {
 			? QSize(st::historyFastCloseSize, st::historyFastCloseSize * 2)
 			: QSize(st::historyFastCloseSize, st::historyFastCloseSize))
 		: (displayFastShare() || displayGoToOriginal())
-		? QSize(st::historyFastShareSize, st::historyFastShareSize)
+		? (displaySaveToSelf()
+			? QSize(
+				st::historyFastShareSize,
+				2 * st::historyFastShareSize)
+			: QSize(st::historyFastShareSize, st::historyFastShareSize))
 		: std::optional<QSize>();
 }
 
@@ -6178,6 +6183,12 @@ bool Message::displayFastShare() const {
 		}
 	}
 	return false;
+}
+
+bool Message::displaySaveToSelf() const {
+	return displayFastShare()
+		&& !isPinnedContext()
+		&& (context() != Context::SavedSublist);
 }
 
 bool Message::displayGoToOriginal() const {
@@ -6277,6 +6288,14 @@ void Message::drawRightAction(
 		st->historyFastMoreIcon().paintInCenter(
 			p,
 			QRect(left, size->width() + top, size->width(), size->width()));
+	} else if (displaySaveToSelf()) {
+		const auto half = st::historyFastShareSize;
+		st->historyFastSaveIcon().paintInCenter(
+			p,
+			QRect(left, top, size->width(), half));
+		st->historyFastShareIcon().paintInCenter(
+			p,
+			QRect(left, top + half, size->width(), half));
 	} else {
 		const auto &icon = data()->isSponsored()
 			? st->historyFastCloseIcon()
@@ -6304,6 +6323,13 @@ ClickHandlerPtr Message::rightActionLink(
 	if (_rightAction->second
 		&& (_rightAction->lastPoint.y() > st::historyFastCloseSize)) {
 		return _rightAction->second->link;
+	}
+	if (displaySaveToSelf()
+		&& (_rightAction->lastPoint.y() < st::historyFastShareSize)) {
+		if (!_rightAction->saveLink) {
+			_rightAction->saveLink = prepareSaveToSelfLink();
+		}
+		return _rightAction->saveLink;
 	}
 	return _rightAction->link;
 }
@@ -6411,6 +6437,32 @@ ClickHandlerPtr Message::prepareRightActionLink() const {
 		result->setProperty(kFastShareProperty, QVariant::fromValue(true));
 	}
 	return result;
+}
+
+class SaveToSelfClickHandler : public LambdaClickHandler {
+public:
+	SaveToSelfClickHandler(Fn<void(ClickContext)> handler)
+		: LambdaClickHandler(std::move(handler)) {
+	}
+	QString tooltip() const override {
+		return u"Save to Saved Messages"_q;
+	}
+};
+
+ClickHandlerPtr Message::prepareSaveToSelfLink() const {
+	const auto sessionId = data()->history()->session().uniqueId();
+	const auto owner = &data()->history()->owner();
+	const auto itemId = data()->fullId();
+	return std::make_shared<SaveToSelfClickHandler>([=](
+			ClickContext context) {
+		const auto controller = ExtractController(context);
+		if (!controller || controller->session().uniqueId() != sessionId) {
+			return;
+		}
+		if (const auto item = owner->message(itemId)) {
+			FastShareMessageToSelf(controller->uiShow(), item);
+		}
+	});
 }
 
 ClickHandlerPtr Message::fastReplyLink() const {

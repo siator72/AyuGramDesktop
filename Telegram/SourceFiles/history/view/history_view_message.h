@@ -487,8 +487,10 @@ private:
 
 	[[nodiscard]] bool displayFastShare() const;
 	[[nodiscard]] bool displayGoToOriginal() const;
+	[[nodiscard]] bool displaySaveToSelf() const;
 	[[nodiscard]] ClickHandlerPtr fastReplyLink() const;
 	[[nodiscard]] ClickHandlerPtr prepareRightActionLink() const;
+	[[nodiscard]] ClickHandlerPtr prepareSaveToSelfLink() const;
 
 	void ensureRightAction() const;
 	void refreshTopicButton();
