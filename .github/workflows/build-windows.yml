@@ -94,6 +94,26 @@ jobs:
           restore-keys: |
             libraries-x64-partial-${{ hashFiles('tdesktop/Telegram/build/prepare/prepare.py') }}-
 
+      - name: Cache compiler cache
+        id: cache-sccache
+        uses: actions/cache@v4
+        with:
+          path: .sccache
+          key: sccache-x64-${{ github.sha }}
+          restore-keys: |
+            sccache-x64-
+
+      - name: Install sccache
+        shell: pwsh
+        run: |
+          choco install sccache -y --no-progress | Out-Null
+          $exe = (Get-Command sccache -ErrorAction SilentlyContinue).Source
+          if (-not $exe) { throw 'sccache not found after install' }
+          "sccache: $exe"
+          "SCCACHE_DIR=$env:GITHUB_WORKSPACE\.sccache" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SCCACHE_CACHE_SIZE=8G" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SCCACHE_IDLE_TIMEOUT=0" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Prepare dependencies
         if: steps.cache-libraries.outputs.cache-hit != 'true'
         shell: cmd
@@ -150,6 +170,8 @@ jobs:
             -D DESKTOP_APP_USE_PACKAGED=OFF ^
             -D DESKTOP_APP_ENABLE_LTO=OFF ^
             -D CMAKE_PREFIX_PATH=%QTDIR% ^
+            -D CMAKE_C_COMPILER_LAUNCHER=sccache ^
+            -D CMAKE_CXX_COMPILER_LAUNCHER=sccache ^
             -D CMAKE_LINKER_TYPE=LLD ^
             -D "CMAKE_EXE_LINKER_FLAGS=/DEBUG:NONE /FORCE:MULTIPLE" ^
             -D "CMAKE_SHARED_LINKER_FLAGS=/DEBUG:NONE /FORCE:MULTIPLE"
@@ -161,6 +183,12 @@ jobs:
           set "use_x64_llvm="
           set "use_x64_clang="
           cmake --build out --config Release --target Telegram -- /m:4 /p:UseMultiToolTask=true /p:CL_MPCount=4
+
+      - name: Compiler cache stats
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: sccache --show-stats
 
       - name: Package portable build
         shell: pwsh
