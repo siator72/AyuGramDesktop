@@ -190,6 +190,22 @@ jobs:
         continue-on-error: true
         run: sccache --show-stats
 
+      - name: Flush compiler cache
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          sccache --stop-server
+          Start-Sleep -Seconds 2
+
+      - name: Save compiler cache
+        if: always() && steps.cache-sccache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .sccache
+          key: sccache-x64-${{ github.sha }}
+
       - name: Package portable build
         shell: pwsh
         run: |
