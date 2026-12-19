@@ -1119,6 +1119,19 @@ void AyuSettings::setDisableMediaPreload(bool val) {
 	save();
 }
 
+void AyuSettings::setPlusModAppLockEnabled(bool val) {
+	if (_plusModAppLockEnabled.current() == val) return;
+	_plusModAppLockEnabled = val;
+	save();
+}
+
+void AyuSettings::setPlusModAppLockData(const QString &hash, const QString &salt) {
+	if (_plusModAppLockHash == hash && _plusModAppLockSalt == salt) return;
+	_plusModAppLockHash = hash;
+	_plusModAppLockSalt = salt;
+	save();
+}
+
 void AyuSettings::setImproveLinkPreviews(bool val) {
 	if (_improveLinkPreviews.current() == val) return;
 	_improveLinkPreviews = val;
@@ -1255,7 +1268,10 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"translationProvider", s._translationProvider.current()},
 		{"adaptiveCoverColor", s._adaptiveCoverColor.current()},
 		{"improveLinkPreviews", s._improveLinkPreviews.current()},
-		{"disableMediaPreload", s._disableMediaPreload.current()},
+		{"plusModDisableMediaPreload", s._disableMediaPreload.current()},
+		{"plusModAppLockEnabled", s._plusModAppLockEnabled.current()},
+		{"plusModAppLockHash", s._plusModAppLockHash},
+		{"plusModAppLockSalt", s._plusModAppLockSalt},
 		{"crashReporting", s._crashReporting.current()},
 		{"reduceNetworkActivity", s._reduceNetworkActivity.current()},
 		{"avatarCorners", s._avatarCorners.current()},
@@ -1373,7 +1389,10 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._translationProvider = ValueOr(j, "translationProvider", defaults._translationProvider.current());
 	s._adaptiveCoverColor = ValueOr(j, "adaptiveCoverColor", defaults._adaptiveCoverColor.current());
 	s._improveLinkPreviews = ValueOr(j, "improveLinkPreviews", defaults._improveLinkPreviews.current());
-	s._disableMediaPreload = ValueOr(j, "disableMediaPreload", defaults._disableMediaPreload.current());
+	s._disableMediaPreload = ValueOr(j, "plusModDisableMediaPreload", defaults._disableMediaPreload.current());
+	s._plusModAppLockEnabled = ValueOr(j, "plusModAppLockEnabled", defaults._plusModAppLockEnabled.current());
+	s._plusModAppLockHash = ValueOr(j, "plusModAppLockHash", defaults._plusModAppLockHash);
+	s._plusModAppLockSalt = ValueOr(j, "plusModAppLockSalt", defaults._plusModAppLockSalt);
 	s._crashReporting = ValueOr(j, "crashReporting", defaults._crashReporting.current());
 	s._reduceNetworkActivity = ValueOr(j, "reduceNetworkActivity", defaults._reduceNetworkActivity.current());
 	s._avatarCorners = ValueOr(j, "avatarCorners", defaults._avatarCorners.current());

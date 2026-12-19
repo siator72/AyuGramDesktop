@@ -13,6 +13,7 @@
 #include "ayu/ui/settings/settings_filters.h"
 #include "ayu/ui/settings/settings_general.h"
 #include "ayu/ui/settings/settings_other.h"
+#include "ayu/ui/settings/settings_plusmod.h"
 #include "ayu/ui/ayu_logo.h"
 #include "ayu/ayu_settings.h"
 #include "core/version.h"
@@ -131,6 +132,11 @@ void BuildCategories(SectionBuilder &builder) {
 		.title = tr::ayu_CategoryOther(),
 		.targetSection = AyuOther::Id(),
 		.icon = { &st::menuIconFave },
+	});
+	builder.addSectionButton({
+		.title = rpl::single(u"Plus Mod"_q),
+		.targetSection = AyuPlusMod::Id(),
+		.icon = { &st::menuIconLock },
 	});
 }
 

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_context_menu.h"
 
+#include <QtCore/QDir>
+
 #include "api/api_attached_stickers.h"
 #include "api/api_editing.h"
 #include "api/api_global_privacy.h"
@@ -434,33 +436,35 @@ void AddDownloadDocumentNow(
 		not_null<Ui::PopupMenu*> menu,
 		not_null<HistoryItem*> item,
 		not_null<DocumentData*> document) {
-	if (document->forbidsFileSave()) {
-		return;
-	}
 	const auto contextId = item->fullId();
-	const auto folder = [&] {
+	const auto save = [=] {
 		const auto custom = Core::App().settings().downloadPath();
-		return custom.isEmpty()
+		auto folder = custom.isEmpty()
 			? File::DefaultDownloadPath(&document->session())
 			: custom;
-	}();
-	if (folder.isEmpty()) {
-		return;
-	}
-	auto name = base::FileNameFromUserString(document->filename());
-	if (name.isEmpty()) {
-		name = u"file_"_q + QString::number(contextId.msg.bare) + u".dat"_q;
-	}
-	const auto path = folder
-		+ u"/"_q
-		+ QString::number(contextId.msg.bare)
-		+ u"_"_q
-		+ name;
-	const auto save = [=] {
+		if (folder.isEmpty()) {
+			folder = File::DefaultDownloadPath(&document->session());
+		}
+		if (folder.isEmpty()) {
+			return;
+		}
+		if (!folder.endsWith('/')) {
+			folder += '/';
+		}
+		QDir().mkpath(folder);
+		auto name = base::FileNameFromUserString(document->filename());
+		if (name.isEmpty()) {
+			name = u"file_"_q + QString::number(contextId.msg.bare) + u".dat"_q;
+		}
+		const auto path = folder
+			+ QString::number(contextId.msg.bare)
+			+ u"_"_q
+			+ name;
 		document->save(contextId, path, LoadFromCloudOrLocal, false);
 	};
 	menu->addAction(u"Download"_q, crl::guard(menu, save), &st::menuIconDownload);
 }
+
 
 void AddDocumentActions(
 		not_null<Ui::PopupMenu*> menu,

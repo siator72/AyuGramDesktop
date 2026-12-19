@@ -8,6 +8,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/main_window.h"
 
 #include "api/api_updates.h"
+#include "ayu/features/app_lock/ayu_app_lock.h"
 #include "apiwrap.h"
 #include "base/crc32hash.h"
 #include "base/options.h"
@@ -494,6 +495,12 @@ MainWindow::MainWindow(not_null<Controller*> controller)
 	}
 
 	Shortcuts::Listen(this);
+
+	if (AyuAppLock::Enabled()) {
+		crl::on_main(this, [=] {
+			AyuAppLock::Install(this);
+		});
+	}
 }
 
 Main::Account &MainWindow::account() const {

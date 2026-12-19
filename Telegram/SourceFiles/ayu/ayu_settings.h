@@ -371,6 +371,9 @@ public:
 	[[nodiscard]] bool crashReporting() const { return _crashReporting.current(); }
 	[[nodiscard]] bool reduceNetworkActivity() const { return _reduceNetworkActivity.current(); }
 	[[nodiscard]] bool disableMediaPreload() const { return _disableMediaPreload.current(); }
+	[[nodiscard]] bool plusModAppLockEnabled() const { return _plusModAppLockEnabled.current(); }
+	[[nodiscard]] QString plusModAppLockHash() const { return _plusModAppLockHash; }
+	[[nodiscard]] QString plusModAppLockSalt() const { return _plusModAppLockSalt; }
 	[[nodiscard]] int avatarCorners() const { return _avatarCorners.current(); }
 	[[nodiscard]] bool singleCornerRadius() const { return _singleCornerRadius.current(); }
 	[[nodiscard]] bool streamerMode() const { return _streamerMode.current(); }
@@ -462,6 +465,8 @@ public:
 	void setAdaptiveCoverColor(bool val);
 	void setImproveLinkPreviews(bool val);
 	void setDisableMediaPreload(bool val);
+	void setPlusModAppLockEnabled(bool val);
+	void setPlusModAppLockData(const QString &hash, const QString &salt);
 	void setCrashReporting(bool val);
 	void setReduceNetworkActivity(bool val);
 	void setAvatarCorners(int val);
@@ -749,7 +754,10 @@ private:
 	rpl::variable<TranslationProvider> _translationProvider = TranslationProvider::Telegram;
 	rpl::variable<bool> _adaptiveCoverColor = true;
 	rpl::variable<bool> _improveLinkPreviews = false;
-	rpl::variable<bool> _disableMediaPreload = false;
+	rpl::variable<bool> _disableMediaPreload = true;
+	rpl::variable<bool> _plusModAppLockEnabled = false;
+	QString _plusModAppLockHash;
+	QString _plusModAppLockSalt;
 	rpl::variable<bool> _crashReporting = true;
 	rpl::variable<bool> _reduceNetworkActivity = false;
 	rpl::variable<int> _avatarCorners = 23;

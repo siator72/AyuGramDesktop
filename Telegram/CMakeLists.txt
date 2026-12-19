@@ -196,6 +196,8 @@ set(ayugram_files
         ayu/ui/settings/settings_main.h
         ayu/ui/settings/settings_other.cpp
         ayu/ui/settings/settings_other.h
+        ayu/ui/settings/settings_plusmod.cpp
+        ayu/ui/settings/settings_plusmod.h
         ayu/ui/settings/filters/settings_filters_list.cpp
         ayu/ui/settings/filters/settings_filters_list.h
         ayu/ui/settings/filters/per_dialog_filter.cpp
@@ -252,6 +254,8 @@ set(ayugram_files
         ayu/features/streamer_mode/platform/platform_streamer_mode.h
         ayu/features/streamer_mode/streamer_mode.cpp
         ayu/features/streamer_mode/streamer_mode.h
+        ayu/features/app_lock/ayu_app_lock.cpp
+        ayu/features/app_lock/ayu_app_lock.h
         ayu/features/download_all/ayu_download_all.cpp
         ayu/features/download_all/ayu_download_all.h
         ayu/features/message_shot/message_shot.cpp

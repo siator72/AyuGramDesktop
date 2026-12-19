@@ -588,8 +588,11 @@ struct Message::FromNameStatus {
 	int skip = 0;
 };
 
+constexpr auto kSaveToSelfGap = 4;
+
 struct Message::RightAction {
 	std::unique_ptr<Ui::RippleAnimation> ripple;
+	std::unique_ptr<Ui::RippleAnimation> saveRipple;
 	ClickHandlerPtr link;
 	ClickHandlerPtr saveLink;
 	QPoint lastPoint;
@@ -3524,6 +3527,24 @@ void Message::clickHandlerPressedChanged(
 	}
 	if (!handler) {
 		return;
+	} else if (_rightAction
+		&& _rightAction->saveLink
+		&& (handler == _rightAction->saveLink)) {
+		const auto usual = st::historyFastShareSize;
+		if (pressed) {
+			if (!_rightAction->saveRipple) {
+				_rightAction->saveRipple
+					= std::make_unique<Ui::RippleAnimation>(
+						st::defaultRippleAnimation,
+						Ui::RippleAnimation::RoundRectMask(
+							Size(usual),
+							usual / 2),
+						[=] { repaint(); });
+			}
+			_rightAction->saveRipple->add(_rightAction->lastPoint);
+		} else if (_rightAction->saveRipple) {
+			_rightAction->saveRipple->lastStop();
+		}
 	} else if (_rightAction && (handler == _rightAction->link)) {
 		toggleRightActionRipple(pressed);
 	} else if (_rightAction
@@ -6153,7 +6174,7 @@ std::optional<QSize> Message::rightActionSize() const {
 		? (displaySaveToSelf()
 			? QSize(
 				st::historyFastShareSize,
-				2 * st::historyFastShareSize)
+				2 * st::historyFastShareSize + kSaveToSelfGap)
 			: QSize(st::historyFastShareSize, st::historyFastShareSize))
 		: std::optional<QSize>();
 }
@@ -6221,14 +6242,30 @@ void Message::drawRightAction(
 	if (_rightAction->ripple) {
 		const auto &stm = context.messageStyle();
 		const auto colorOverride = &stm->msgWaveformInactive->c;
+		const auto rippleTop = displaySaveToSelf()
+			? (top + st::historyFastShareSize + kSaveToSelfGap)
+			: top;
 		_rightAction->ripple->paint(
+			p,
+			left,
+			rippleTop,
+			size->width(),
+			colorOverride);
+		if (_rightAction->ripple->empty()) {
+			_rightAction->ripple.reset();
+		}
+	}
+	if (_rightAction->saveRipple) {
+		const auto &stm = context.messageStyle();
+		const auto colorOverride = &stm->msgWaveformInactive->c;
+		_rightAction->saveRipple->paint(
 			p,
 			left,
 			top,
 			size->width(),
 			colorOverride);
-		if (_rightAction->ripple->empty()) {
-			_rightAction->ripple.reset();
+		if (_rightAction->saveRipple->empty()) {
+			_rightAction->saveRipple.reset();
 		}
 	}
 	if (_rightAction->second && _rightAction->second->ripple) {
@@ -6256,7 +6293,15 @@ void Message::drawRightAction(
 			size->height(),
 			outerWidth);
 		const auto usual = st::historyFastShareSize;
-		if (size->width() == size->height() && size->width() == usual) {
+		if (displaySaveToSelf()) {
+			p.drawEllipse(style::rtlrect(left, top, usual, usual, outerWidth));
+			p.drawEllipse(style::rtlrect(
+				left,
+				top + usual + kSaveToSelfGap,
+				usual,
+				usual,
+				outerWidth));
+		} else if (size->width() == size->height() && size->width() == usual) {
 			p.drawEllipse(rect);
 		} else {
 			p.drawRoundedRect(rect, usual / 2, usual / 2);
@@ -6295,7 +6340,7 @@ void Message::drawRightAction(
 			QRect(left, top, size->width(), half));
 		st->historyFastShareIcon().paintInCenter(
 			p,
-			QRect(left, top + half, size->width(), half));
+			QRect(left, top + half + kSaveToSelfGap, size->width(), half));
 	} else {
 		const auto &icon = data()->isSponsored()
 			? st->historyFastCloseIcon()
@@ -6324,12 +6369,17 @@ ClickHandlerPtr Message::rightActionLink(
 		&& (_rightAction->lastPoint.y() > st::historyFastCloseSize)) {
 		return _rightAction->second->link;
 	}
-	if (displaySaveToSelf()
-		&& (_rightAction->lastPoint.y() < st::historyFastShareSize)) {
-		if (!_rightAction->saveLink) {
-			_rightAction->saveLink = prepareSaveToSelfLink();
+	if (displaySaveToSelf()) {
+		const auto y = _rightAction->lastPoint.y();
+		const auto usual = st::historyFastShareSize;
+		if (y < usual) {
+			if (!_rightAction->saveLink) {
+				_rightAction->saveLink = prepareSaveToSelfLink();
+			}
+			return _rightAction->saveLink;
+		} else if (y < usual + kSaveToSelfGap) {
+			return nullptr;
 		}
-		return _rightAction->saveLink;
 	}
 	return _rightAction->link;
 }

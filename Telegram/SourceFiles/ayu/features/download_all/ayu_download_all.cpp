@@ -32,8 +32,9 @@
 namespace AyuDownloadAll {
 namespace {
 
-constexpr auto kPageSize = 100;
+constexpr auto kPageSize = 50;
 constexpr auto kMaxParallel = 3;
+constexpr auto kBatchSize = 50;
 
 struct Entry {
 	FullMsgId origin;
@@ -81,6 +82,7 @@ private:
 	void startEntry(Entry entry);
 	void checkPending();
 	void finish();
+	void updateTotal();
 
 	const not_null<Main::Session*> _session;
 	const not_null<PeerData*> _peer;
@@ -91,7 +93,9 @@ private:
 	std::vector<Entry> _entries;
 	std::vector<Pending> _pending;
 	int _nextEntry = 0;
+	int _batchFinished = 0;
 	int _offsetId = 0;
+	bool _hasMore = true;
 	bool _finished = false;
 
 	rpl::event_stream<> _updates;
@@ -158,10 +162,17 @@ void Task::start() {
 	requestPage();
 }
 
+void Task::updateTotal() {
+	_progress.total = _progress.done
+		+ _progress.failed
+		+ (int(_entries.size()) - _batchFinished);
+}
+
 void Task::finish() {
 	_progress.active = false;
 	_progress.enumerating = false;
 	_finished = true;
+	updateTotal();
 	_updates.fire({});
 }
 
@@ -258,17 +269,26 @@ void Task::pageLoaded(const MTPmessages_Messages &result) {
 		}
 	}
 
-	_progress.total = int(_entries.size());
+	if (!minimalId
+		|| int(list.size()) < kPageSize
+		|| minimalId == _offsetId) {
+		_hasMore = false;
+	} else {
+		_offsetId = minimalId;
+	}
+
+	updateTotal();
 	if (added) {
 		_updates.fire({});
 	}
 
-	if (int(list.size()) < kPageSize || !minimalId || minimalId == _offsetId) {
-		startDownloading();
+	// Gather at most kBatchSize items before starting any downloads, so the
+	// download manager list never grows into thousands of pending entries.
+	if (_hasMore && int(_entries.size()) < kBatchSize) {
+		requestPage();
 		return;
 	}
-	_offsetId = minimalId;
-	requestPage();
+	startDownloading();
 }
 
 void Task::startDownloading() {
@@ -290,7 +310,18 @@ void Task::pump() {
 		startEntry(_entries[_nextEntry++]);
 	}
 	if (_pending.empty() && _nextEntry >= int(_entries.size())) {
-		finish();
+		if (_hasMore) {
+			// Batch finished - fetch the next 50 items.
+			_entries.clear();
+			_nextEntry = 0;
+			_batchFinished = 0;
+			_progress.enumerating = true;
+			updateTotal();
+			_updates.fire({});
+			requestPage();
+		} else {
+			finish();
+		}
 	}
 }
 
@@ -302,6 +333,8 @@ void Task::startEntry(Entry entry) {
 		const auto document = entry.document;
 		if (document->forbidsFileSave()) {
 			++_progress.failed;
+			++_batchFinished;
+			updateTotal();
 			_updates.fire({});
 			return;
 		}
@@ -322,6 +355,8 @@ void Task::startEntry(Entry entry) {
 			_pending.push_back({ .entry = entry, .view = view });
 		} else {
 			++_progress.failed;
+			++_batchFinished;
+			updateTotal();
 			_updates.fire({});
 		}
 	}
@@ -336,6 +371,7 @@ void Task::checkPending() {
 		--i;
 		auto &pending = _pending[i];
 		auto ready = false;
+		auto ok = true;
 		if (pending.entry.document) {
 			ready = !pending.entry.document->loading();
 		} else if (pending.view) {
@@ -345,20 +381,24 @@ void Task::checkPending() {
 					+ u"/photo_"_q
 					+ QString::number(pending.entry.origin.msg.bare)
 					+ u".jpg"_q;
-				if (!pending.view->saveToFile(path)) {
-					++_progress.failed;
-				}
+				ok = pending.view->saveToFile(path);
 			}
 		} else {
 			ready = true;
 		}
 		if (ready) {
-			++_progress.done;
+			if (ok) {
+				++_progress.done;
+			} else {
+				++_progress.failed;
+			}
+			++_batchFinished;
 			_pending.erase(_pending.begin() + i);
 			changed = true;
 		}
 	}
 	if (changed) {
+		updateTotal();
 		_updates.fire({});
 		pump();
 	}

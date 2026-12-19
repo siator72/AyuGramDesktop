@@ -280,7 +280,7 @@ void AddAyuGramActions(
 		return;
 	}
 
-	if (peerData->isChat() || peerData->isChannel()) {
+	if (peerData->isChat() || peerData->isChannel() || peerData->isSelf()) {
 		const auto active = AyuDownloadAll::Active(
 			&sessionController->session(),
 			peerData->id);

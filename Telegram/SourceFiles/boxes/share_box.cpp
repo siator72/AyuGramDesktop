@@ -151,6 +151,7 @@ protected:
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
+	[[nodiscard]] int getChatIndexAtRow(QPoint pos) const;
 	void resizeEvent(QResizeEvent *e) override;
 
 private:
@@ -2055,11 +2056,35 @@ void ShareBox::Inner::rebuildOrderedIndex() {
 
 void ShareBox::Inner::contextMenuEvent(QContextMenuEvent *e) {
 	updateUpon(e->pos());
-	const auto chat = getChatAtIndex(_upon);
+	auto chat = getChatAtIndex(_upon);
+	if (!chat) {
+		// Allow the menu anywhere inside the row cell, not only over the photo.
+		const auto pos = e->pos();
+		const auto rows = getChatIndexAtRow(pos);
+		if (rows >= 0) {
+			chat = getChatAtIndex(rows);
+		}
+	}
 	if (!chat) {
 		return;
 	}
 	showRowMenu(chat);
+}
+
+int ShareBox::Inner::getChatIndexAtRow(QPoint pos) const {
+	if (pos.y() < _rowsTop || _rowHeight <= 0 || _rowWidthReal <= 0.) {
+		return -1;
+	}
+	const auto row = (pos.y() - _rowsTop) / _rowHeight;
+	const auto column = int(std::floor((pos.x() - _rowsLeft) / _rowWidthReal));
+	if (row < 0 || column < 0 || column >= _columnCount) {
+		return -1;
+	}
+	const auto index = row * _columnCount + column;
+	if (index >= int(displayedChatsCount())) {
+		return -1;
+	}
+	return index;
 }
 
 void ShareBox::Inner::showRowMenu(not_null<Chat*> chat) {
