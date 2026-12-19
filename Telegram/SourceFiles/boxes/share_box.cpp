@@ -1442,7 +1442,7 @@ void ShareBox::Inner::paintChat(
 	chat->checkbox.paint(p, x + photoLeft, y + photoTop, outerWidth);
 
 	if (isPinnedPeer(chat->peer)) {
-		const auto &icon = ThreeStateIcon(st::dialogsPinnedIcon, false, false);
+		const auto &icon = Dialogs::ThreeStateIcon(st::dialogsPinnedIcon, false, false);
 		const auto size = _st.item.checkbox.imageRadius * 2;
 		const auto area = style::rtlrect(
 			x + photoLeft + size - icon.width() + 2,
