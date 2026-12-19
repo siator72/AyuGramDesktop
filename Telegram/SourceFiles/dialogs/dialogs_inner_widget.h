@@ -157,6 +157,16 @@ public:
 	void clearSelection();
 	[[nodiscard]] bool hasSelection() const;
 
+	// Multi-selection of chats in the list (entered via right-click "Select").
+	[[nodiscard]] bool dialogSelectionMode() const {
+		return _dialogSelectMode;
+	}
+	[[nodiscard]] bool isDialogKeySelected(const Key &key) const;
+	[[nodiscard]] int dialogSelectionCount() const {
+		return int(_dialogSelected.size());
+	}
+	void showSelectionBarRefresh() { update(); }
+
 	void changeOpenedFolder(Data::Folder *folder);
 	void changeOpenedForum(Data::Forum *forum);
 	void changeOpenedCommunity(Data::CommunityInfo *community);
@@ -664,6 +674,18 @@ private:
 
 	void performDrag();
 
+	void enterDialogSelection(const Key &key);
+	void toggleDialogSelection(
+		const Key &key,
+		Qt::KeyboardModifiers modifiers);
+	void clearDialogSelection();
+	void selectAllDialogs();
+	void selectDialogsBetween();
+	void markAllChatsAsRead();
+	[[nodiscard]] std::vector<Key> orderedShownKeys() const;
+	[[nodiscard]] int dialogBarHit(QPoint pos) const;
+	void paintDialogSelectionBar(Painter &p) const;
+
 	const not_null<Window::SessionController*> _controller;
 
 	not_null<IndexedList*> _shownList;
@@ -703,6 +725,10 @@ private:
 	bool _skipTopDialog = false;
 	Row *_selected = nullptr;
 	Row *_pressed = nullptr;
+	bool _dialogSelectMode = false;
+	std::vector<Key> _dialogSelected;
+	Key _dialogSelectAnchor;
+	int _dialogBarHover = -1;
 	MsgId _pressedTopicJumpRootId;
 	PeerId _pressedSublistJumpPeerId;
 	bool _selectedTopicJump = false;

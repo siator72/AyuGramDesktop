@@ -70,7 +70,7 @@ void BuildPlusMod(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 const auto kMeta = BuildHelper({
 	.id = AyuPlusMod::Id(),
 	.parentId = AyuMain::Id(),
-	.title = rpl::single(u"Plus Mod"_q),
+	.title = u"Plus Mod"_q,
 	.icon = &st::menuIconLock,
 }, [](SectionBuilder &builder) {
 	auto ayu = AyuSectionBuilder(builder);

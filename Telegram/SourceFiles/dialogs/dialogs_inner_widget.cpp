@@ -136,6 +136,48 @@ constexpr auto kStartDragToFilterThresholdX = kStartReorderThreshold;
 constexpr auto kStartDragToFilterThresholdY = 75;
 constexpr auto kQueryPreviewLimit = 32;
 constexpr auto kPreviewPostsLimit = 3;
+constexpr auto kSelectBarHeight = 44;
+
+enum SelectionBarHit {
+	SelectionBarNone = -1,
+	SelectionBarAll = 0,
+	SelectionBarBetween = 1,
+	SelectionBarMarkRead = 2,
+	SelectionBarCancel = 3,
+};
+
+struct SelectionBarRects {
+	QRect all;
+	QRect between;
+	QRect markRead;
+	QRect cancel;
+	bool showBetween = false;
+};
+
+[[nodiscard]] SelectionBarRects ComputeSelectionBarRects(int w, int count) {
+	auto result = SelectionBarRects();
+	const auto allText = u"Select all"_q;
+	const auto betweenText = u"Select between"_q;
+	const auto markText = u"Mark all chats as read"_q;
+	const auto allW = st::semiboldFont->width(allText) + 20;
+	result.all = QRect(10, 4, allW, kSelectBarHeight - 8);
+	result.showBetween = (count >= 2);
+	auto x = 10 + allW + 8;
+	if (result.showBetween) {
+		const auto betweenW = st::semiboldFont->width(betweenText) + 20;
+		result.between = QRect(x, 4, betweenW, kSelectBarHeight - 8);
+		x += betweenW + 8;
+	}
+	const auto cancelW = 32;
+	result.cancel = QRect(w - cancelW - 8, 4, cancelW, kSelectBarHeight - 8);
+	const auto markW = st::semiboldFont->width(markText) + 20 + 28;
+	result.markRead = QRect(
+		std::max(x, w - cancelW - 16 - markW),
+		4,
+		markW,
+		kSelectBarHeight - 8);
+	return result;
+}
 
 [[nodiscard]] uint64 RowsCacheKey(Entry *entry) {
 	return uint64(reinterpret_cast<quintptr>(entry));
@@ -1435,7 +1477,10 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				if (xadd || yadd) {
 					p.translate(xadd, yadd);
 				}
-				paintRow(row, (row->key() == selected), true);
+				paintRow(
+					row,
+					(row->key() == selected) || isDialogKeySelected(row->key()),
+					true);
 				if (xadd || yadd) {
 					p.translate(-xadd, -yadd);
 				}
@@ -1558,7 +1603,10 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 						? (_communityPressed == flatBase + index)
 						: (_communitySelected == flatBase + index);
 					p.translate(0, top);
-					paintRow(row, selected, false);
+					paintRow(
+						row,
+						selected || isDialogKeySelected(row->key()),
+						false);
 					p.translate(0, -top);
 				});
 				p.restore();
@@ -1672,7 +1720,10 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 					? (from == _filteredPressed)
 					: (from == _filteredSelected);
 				const auto row = _filterResults[from].row;
-				paintRow(row, selected, !activeEntry.fullId);
+				paintRow(
+					row,
+					selected || isDialogKeySelected(row->key()),
+					!activeEntry.fullId);
 				p.translate(0, row->height());
 			}
 		}
@@ -1951,6 +2002,9 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 				}
 			}
 		}
+	}
+	if (_dialogSelectMode) {
+		paintDialogSelectionBar(p);
 	}
 }
 
@@ -2277,6 +2331,13 @@ void InnerWidget::showPeerMenu() {
 void InnerWidget::mouseMoveEvent(QMouseEvent *e) {
 	if (_chatPreviewTouchGlobal || _touchDragStartGlobal) {
 		return;
+	}
+	if (_dialogSelectMode) {
+		const auto hit = dialogBarHit(e->pos());
+		if (hit != _dialogBarHover) {
+			_dialogBarHover = hit;
+			update(0, 0, width(), kSelectBarHeight + 1);
+		}
 	}
 	const auto globalPosition = e->globalPos();
 	if (!_lastMousePosition) {
@@ -2720,6 +2781,21 @@ void InnerWidget::processGlobalForceClick(QPoint globalPosition) {
 void InnerWidget::mousePressEvent(QMouseEvent *e) {
 	if (activeMiddleQuickAction()) {
 		clearPressed();
+	}
+	if (_dialogSelectMode) {
+		const auto hit = dialogBarHit(e->pos());
+		if (hit != SelectionBarNone) {
+			if (hit == SelectionBarCancel) {
+				clearDialogSelection();
+			} else if (hit == SelectionBarAll) {
+				selectAllDialogs();
+			} else if (hit == SelectionBarBetween) {
+				selectDialogsBetween();
+			} else if (hit == SelectionBarMarkRead) {
+				markAllChatsAsRead();
+			}
+			return;
+		}
 	}
 	selectByMouse(e->globalPos());
 
@@ -3349,6 +3425,16 @@ void InnerWidget::mousePressReleased(
 			_filterId);
 	}
 	updateSelectedRow();
+	if (_dialogSelectMode
+		&& !wasDragging
+		&& button == Qt::LeftButton
+		&& pressed
+		&& pressed == _selected
+		&& !pressedRightButton
+		&& !pressedTopicJump) {
+		toggleDialogSelection(pressed->key(), modifiers);
+		return;
+	}
 	if (!wasDragging && button == Qt::LeftButton) {
 		if ((collapsedPressed >= 0 && collapsedPressed == _collapsedSelected)
 			|| (pressed
@@ -4475,6 +4561,16 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 		fillFoundMessageMenu(_menu.get(), row.fullId);
 	} else {
 		const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+		if (row.key) {
+			addAction(Ui::Menu::MenuCallback::Args{
+				.text = u"Select"_q,
+				.handler = crl::guard(this, [=] {
+					enterDialogSelection(row.key);
+				}),
+				.icon = &st::menuIconSelect,
+			});
+			Window::AddSeparatorAndShiftUp(addAction);
+		}
 		Window::FillDialogsEntryMenu(
 			_controller,
 			Dialogs::EntryState{
@@ -4508,6 +4604,212 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 	} else {
 		_menu->popup(e->globalPos());
 		e->accept();
+	}
+}
+
+bool InnerWidget::isDialogKeySelected(const Key &key) const {
+	return std::find(_dialogSelected.begin(), _dialogSelected.end(), key)
+		!= _dialogSelected.end();
+}
+
+std::vector<Key> InnerWidget::orderedShownKeys() const {
+	auto result = std::vector<Key>();
+	for (const auto &row : _shownList->all()) {
+		result.push_back(row->key());
+	}
+	return result;
+}
+
+void InnerWidget::enterDialogSelection(const Key &key) {
+	if (!key) {
+		return;
+	}
+	_dialogSelectMode = true;
+	_dialogSelected.clear();
+	_dialogSelected.push_back(key);
+	_dialogSelectAnchor = key;
+	_dialogBarHover = SelectionBarNone;
+	update();
+}
+
+void InnerWidget::clearDialogSelection() {
+	_dialogSelectMode = false;
+	_dialogSelected.clear();
+	_dialogSelectAnchor = Key();
+	_dialogBarHover = SelectionBarNone;
+	update();
+}
+
+void InnerWidget::toggleDialogSelection(
+		const Key &key,
+		Qt::KeyboardModifiers modifiers) {
+	if (!key) {
+		return;
+	}
+	if ((modifiers & Qt::ShiftModifier) && _dialogSelectAnchor) {
+		const auto keys = orderedShownKeys();
+		const auto from = std::find(
+			keys.begin(),
+			keys.end(),
+			_dialogSelectAnchor);
+		const auto to = std::find(keys.begin(), keys.end(), key);
+		if (from != keys.end() && to != keys.end()) {
+			const auto i = int(from - keys.begin());
+			const auto j = int(to - keys.begin());
+			const auto b = std::min(i, j);
+			const auto e = std::max(i, j);
+			auto add = [&](const Key &k) {
+				if (!isDialogKeySelected(k)) {
+					_dialogSelected.push_back(k);
+				}
+			};
+			for (auto k = b; k <= e; ++k) {
+				add(keys[k]);
+			}
+			update();
+			return;
+		}
+	}
+	const auto it = std::find(
+		_dialogSelected.begin(),
+		_dialogSelected.end(),
+		key);
+	if (it != _dialogSelected.end()) {
+		_dialogSelected.erase(it);
+	} else {
+		_dialogSelected.push_back(key);
+		_dialogSelectAnchor = key;
+	}
+	if (_dialogSelected.empty()) {
+		_dialogSelectMode = false;
+		_dialogBarHover = SelectionBarNone;
+	}
+	update();
+}
+
+void InnerWidget::selectAllDialogs() {
+	for (const auto &row : _shownList->all()) {
+		const auto key = row->key();
+		if (!isDialogKeySelected(key)) {
+			_dialogSelected.push_back(key);
+		}
+	}
+	update();
+}
+
+void InnerWidget::selectDialogsBetween() {
+	if (_dialogSelected.size() < 2) {
+		return;
+	}
+	const auto keys = orderedShownKeys();
+	auto first = -1;
+	auto last = -1;
+	for (auto i = 0; i != int(keys.size()); ++i) {
+		if (isDialogKeySelected(keys[i])) {
+			if (first < 0) {
+				first = i;
+			}
+			last = i;
+		}
+	}
+	if (first < 0) {
+		return;
+	}
+	for (auto i = first; i <= last; ++i) {
+		if (!isDialogKeySelected(keys[i])) {
+			_dialogSelected.push_back(keys[i]);
+		}
+	}
+	update();
+}
+
+void InnerWidget::markAllChatsAsRead() {
+	MarkAsReadChatList(session().data().chatsList());
+}
+
+int InnerWidget::dialogBarHit(QPoint pos) const {
+	if (!_dialogSelectMode
+		|| pos.y() < 0
+		|| pos.y() >= kSelectBarHeight) {
+		return SelectionBarNone;
+	}
+	const auto rects = ComputeSelectionBarRects(
+		width(),
+		dialogSelectionCount());
+	if (rects.cancel.contains(pos)) {
+		return SelectionBarCancel;
+	}
+	if (rects.markRead.contains(pos)) {
+		return SelectionBarMarkRead;
+	}
+	if (rects.showBetween && rects.between.contains(pos)) {
+		return SelectionBarBetween;
+	}
+	if (rects.all.contains(pos)) {
+		return SelectionBarAll;
+	}
+	return SelectionBarNone;
+}
+
+void InnerWidget::paintDialogSelectionBar(Painter &p) const {
+	const auto w = width();
+	const auto rects = ComputeSelectionBarRects(w, dialogSelectionCount());
+	const auto bar = QRect(0, 0, w, kSelectBarHeight);
+	p.fillRect(bar, st::dialogsBg);
+	p.fillRect(
+		QRect(0, kSelectBarHeight - 1, w, 1),
+		st::dialogsBgOver);
+
+	const auto paintHover = [&](const QRect &r, int hit) {
+		if (_dialogBarHover == hit && !r.isEmpty()) {
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::dialogsBgOver);
+			p.drawRoundedRect(r, 6, 6);
+		}
+	};
+	const auto paintText = [&](const QRect &r, const QString &text, int hit) {
+		if (r.isEmpty()) {
+			return;
+		}
+		paintHover(r, hit);
+		p.setFont(st::semiboldFont);
+		p.setPen(st::dialogsNameFg);
+		p.drawText(r, Qt::AlignCenter, text);
+	};
+
+	paintText(rects.all, u"Select all"_q, SelectionBarAll);
+	if (rects.showBetween) {
+		paintText(rects.between, u"Select between"_q, SelectionBarBetween);
+	}
+
+	// "Mark all chats as read" - with a drawn check mark icon.
+	{
+		const auto r = rects.markRead;
+		paintHover(r, SelectionBarMarkRead);
+		const auto icon = QRect(r.x() + 8, r.y() + (r.height() - 18) / 2, 18, 18);
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(st::windowActiveTextFg->c, 1.5));
+		p.drawEllipse(icon.adjusted(1, 1, -1, -1));
+		p.setPen(QPen(st::windowActiveTextFg->c, 2.));
+		p.drawLine(icon.x() + 5, icon.y() + 9, icon.x() + 8, icon.y() + 13);
+		p.drawLine(icon.x() + 8, icon.y() + 13, icon.x() + 14, icon.y() + 5);
+		p.setFont(st::semiboldFont);
+		p.setPen(st::dialogsNameFg);
+		p.drawText(
+			r.adjusted(30, 0, -2, 0),
+			Qt::AlignCenter,
+			u"Mark all chats as read"_q);
+	}
+
+	// Close button (X).
+	{
+		const auto r = rects.cancel;
+		paintHover(r, SelectionBarCancel);
+		const auto cx = r.x() + r.width() / 2;
+		const auto cy = r.y() + r.height() / 2;
+		p.setPen(QPen(st::dialogsNameFg->c, 2.));
+		p.drawLine(cx - 6, cy - 6, cx + 6, cy + 6);
+		p.drawLine(cx + 6, cy - 6, cx - 6, cy + 6);
 	}
 }
 
