@@ -10,6 +10,7 @@
 #include "apiwrap.h"
 #include "ayu/data/messages_storage.h"
 #include "ayu/features/download_all/ayu_download_all.h"
+#include "ayu/features/download_manager/ayu_download_manager.h"
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/features/forward/ayu_forward_rich.h"
@@ -281,20 +282,10 @@ void AddAyuGramActions(
 	}
 
 	if (peerData->isChat() || peerData->isChannel() || peerData->isSelf()) {
-		const auto active = AyuDownloadAll::Active(
-			&sessionController->session(),
-			peerData->id);
 		addCallback(Window::PeerMenuCallback::Args{
-			.text = active
-				? u"Stop downloading media"_q
-				: u"Download all media"_q,
+			.text = u"Download manager"_q,
 			.handler = [=] {
-				auto &session = sessionController->session();
-				if (AyuDownloadAll::Active(&session, peerData->id)) {
-					AyuDownloadAll::Cancel(&session, peerData->id);
-				} else {
-					AyuDownloadAll::Start(&session, peerData);
-				}
+				AyuDownloadManager::ShowBox(sessionController, peerData->id);
 			},
 			.icon = &st::menuIconDownload,
 		});

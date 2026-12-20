@@ -88,6 +88,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/download_manager/ayu_download_manager.h"
 #include "ayu/ui/settings/settings_main.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "boxes/abstract_box.h"
@@ -738,6 +739,13 @@ void MainMenu::setupMenu() {
 		result->finishAnimating();
 		return result->entity();
 	};
+	addAction(
+		rpl::single(u"Download manager"_q),
+		{ &st::menuIconDownload }
+	)->setClickedCallback([=] {
+		controller->window().hideSettingsAndLayer();
+		AyuDownloadManager::ShowBox(controller);
+	});
 	if (!_controller->session().supportMode()) {
 		if (settings.showMyProfileInDrawer())
 		_menu->add(

@@ -132,6 +132,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/download_manager/ayu_download_manager.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/ui/context_menu/context_menu.h"
 
@@ -384,6 +385,13 @@ void AddPhotoActions(
 				CopyImage(photo);
 			}
 		}, &st::menuIconCopy);
+	}
+	if (item) {
+		const auto id = item->fullId();
+		const auto session = &photo->session();
+		menu->addAction(u"Download"_q, crl::guard(menu, [=] {
+			AyuDownloadManager::AddMessages(session, { id });
+		}), &st::menuIconDownload);
 	}
 	if (photo->hasAttachedStickers()) {
 		const auto controller = list->controller();
@@ -2069,6 +2077,31 @@ base::unique_qptr<Ui::PopupMenu> FillContextMenu(
 
 	// Build the full message menu.
 	FillContextMenuItems(result, list, request, hasPollOption);
+
+	// PlusMod: Add to download manager.
+	{
+		const auto session = &list->controller()->session();
+		auto ids = std::vector<FullMsgId>();
+		if (!request.selectedItems.empty()) {
+			for (const auto &sel : request.selectedItems) {
+				const auto msg = session->data().message(sel.msgId);
+				const auto media = msg ? msg->media() : nullptr;
+				if (media && (media->document() || media->photo())) {
+					ids.push_back(sel.msgId);
+				}
+			}
+		} else if (item) {
+			const auto media = item->media();
+			if (media && (media->document() || media->photo())) {
+				ids.push_back(itemId);
+			}
+		}
+		if (!ids.empty()) {
+			result->addAction(u"Add to download manager"_q, crl::guard(result.get(), [=] {
+				AyuDownloadManager::AddMessages(session, ids);
+			}), &st::menuIconDownload);
+		}
+	}
 
 	if (item) {
 		const auto media = item->media();
