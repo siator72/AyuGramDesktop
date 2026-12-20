@@ -717,7 +717,7 @@ rpl::producer<> Updates(not_null<Main::Session*> session) {
 void ShowBox(
 		not_null<Window::SessionController*> controller,
 		PeerId peerId) {
-	controller->show(Ui::Box(FillDownloadManagerBox, controller, peerId));
+	controller->show(Box(FillDownloadManagerBox, controller, peerId));
 }
 
 void ShowBox(not_null<Window::SessionController*> controller) {
