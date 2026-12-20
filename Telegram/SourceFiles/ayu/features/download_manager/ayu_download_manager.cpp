@@ -216,7 +216,9 @@ void Manager::checkPending() {
 			}
 			if (entry.document) {
 				if (!entry.document->loading()) {
-					entry.state = State::Done;
+					entry.state = QFile::exists(entry.path)
+						? State::Done
+						: State::Failed;
 					--_active;
 					changed = true;
 				}
@@ -224,6 +226,12 @@ void Manager::checkPending() {
 				if (entry.view->loaded()) {
 					const auto ok = entry.view->saveToFile(entry.path);
 					entry.state = ok ? State::Done : State::Failed;
+					entry.view = nullptr;
+					--_active;
+					changed = true;
+				} else if (entry.photo && entry.photo->cancelled()) {
+					// PlusMod: don't let a failed/cancelled photo block the queue forever.
+					entry.state = State::Failed;
 					entry.view = nullptr;
 					--_active;
 					changed = true;

@@ -1985,6 +1985,24 @@ void ShareBox::Inner::applyChatFilter(FilterId id) {
 		};
 		const auto &data = _descriptor.session->data();
 		addList(data.chatsFilters().chatsList(id)->indexed());
+
+		// PlusMod: custom pinned order has to work inside filter tabs too -
+		// the forward box often opens with a filter tab already selected.
+		const auto order = pinnedOrder();
+		if (!order.empty()) {
+			auto byPeer = std::map<uint64, History*>();
+			for (const auto &row : _customChatsIndexed->all()) {
+				if (const auto history = row->history()) {
+					byPeer.emplace(history->peer->id.value, history);
+				}
+			}
+			for (auto i = order.rbegin(); i != order.rend(); ++i) {
+				const auto j = byPeer.find(uint64(*i));
+				if (j != byPeer.end()) {
+					_customChatsIndexed->moveToTop(j->second);
+				}
+			}
+		}
 	}
 	if (!_filter.isEmpty()) {
 		// Rows in _filtered may belong to the just destroyed list.

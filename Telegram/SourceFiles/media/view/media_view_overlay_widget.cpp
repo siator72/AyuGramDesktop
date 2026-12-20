@@ -8444,8 +8444,9 @@ void OverlayWidget::preloadData(int delta) {
 	if (!_index) {
 		return;
 	}
-	const auto single = (delta == 0)
-		&& AyuSettings::getInstance().disableMediaPreload();
+	// PlusMod: when the user asked not to preload other media items, never
+	// prefetch neighbours - not on the first open and not while navigating.
+	const auto single = AyuSettings::getInstance().disableMediaPreload();
 	auto from = single
 		? *_index
 		: (*_index + (delta ? -delta : -1));
