@@ -80,6 +80,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "menu/menu_sponsored.h"
 #include "settings/settings_common.h"
 #include "storage/storage_account.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/chat/chats_filter_tag.h"
 #include "ui/controls/delete_message_context_action.h"
 #include "ui/effects/loading_element.h"
@@ -158,7 +159,7 @@ struct SelectionBarRects {
 	auto result = SelectionBarRects();
 	const auto allText = u"Select all"_q;
 	const auto betweenText = u"Select between"_q;
-	const auto markText = u"Mark all chats as read"_q;
+	const auto markText = u"Mark selected as read"_q;
 	const auto allW = st::semiboldFont->width(allText) + 20;
 	result.all = QRect(10, 4, allW, kSelectBarHeight - 8);
 	result.showBetween = (count >= 2);
@@ -4724,7 +4725,25 @@ void InnerWidget::selectDialogsBetween() {
 }
 
 void InnerWidget::markAllChatsAsRead() {
-	MarkAsReadChatList(session().data().chatsList());
+	if (_dialogSelected.empty()) {
+		return;
+	}
+	const auto selected = _dialogSelected;
+	const auto count = int(selected.size());
+	_controller->show(Ui::MakeConfirmBox({
+		.text = (count == 1)
+			? u"Mark the selected chat as read?"_q
+			: u"Mark %1 selected chats as read?"_q.arg(count),
+		.confirmed = [=](Fn<void()> &&close) {
+			for (const auto &key : selected) {
+				if (const auto thread = key.thread()) {
+					MarkAsReadMenu::MarkAsReadThread(thread);
+				}
+			}
+			close();
+		},
+		.confirmText = u"Mark as read"_q,
+	}), Ui::LayerOption::CloseOther);
 }
 
 int InnerWidget::dialogBarHit(QPoint pos) const {

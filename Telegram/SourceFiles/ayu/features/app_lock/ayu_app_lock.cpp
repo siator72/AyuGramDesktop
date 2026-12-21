@@ -26,6 +26,7 @@ namespace AyuAppLock {
 namespace {
 
 constexpr auto kMinPasswordLength = 4;
+constexpr auto kMaxPasswordLength = 128;
 
 const auto kOverlayStyle = R"(
 	QWidget#ayuLockOverlay {
@@ -135,7 +136,7 @@ LockOverlay::LockOverlay(QWidget *parent)
 	_password->setEchoMode(QLineEdit::Password);
 	_password->setPlaceholderText(QStringLiteral("Password"));
 	_password->setFixedWidth(280);
-	_password->setMaxLength(128);
+	_password->setMaxLength(kMaxPasswordLength);
 	layout->addWidget(_password, 0, Qt::AlignCenter);
 
 	_error = new QLabel(this);
@@ -274,16 +275,19 @@ SetPasswordDialog::SetPasswordDialog(QWidget *parent)
 		_current = new QLineEdit(this);
 		_current->setEchoMode(QLineEdit::Password);
 		_current->setPlaceholderText(QStringLiteral("Current password"));
+		_current->setMaxLength(kMaxPasswordLength);
 		layout->addWidget(_current);
 	}
 	_first = new QLineEdit(this);
 	_first->setEchoMode(QLineEdit::Password);
 	_first->setPlaceholderText(QStringLiteral("New password"));
+	_first->setMaxLength(kMaxPasswordLength);
 	layout->addWidget(_first);
 
 	_second = new QLineEdit(this);
 	_second->setEchoMode(QLineEdit::Password);
 	_second->setPlaceholderText(QStringLiteral("Repeat new password"));
+	_second->setMaxLength(kMaxPasswordLength);
 	layout->addWidget(_second);
 
 	_error = new QLabel(this);
@@ -319,6 +323,11 @@ void SetPasswordDialog::submit() {
 		return;
 	}
 	const auto first = _first->text();
+	if (first.size() > kMaxPasswordLength) {
+		_error->setText(QStringLiteral("Password must be at most 128 characters."));
+		_first->setFocus();
+		return;
+	}
 	if (first.size() < kMinPasswordLength) {
 		_error->setText(QStringLiteral("Password must be at least 4 characters."));
 		_first->setFocus();
@@ -331,6 +340,80 @@ void SetPasswordDialog::submit() {
 		return;
 	}
 	SetPassword(first);
+	accept();
+}
+
+class DisablePasswordDialog final : public QDialog {
+public:
+	explicit DisablePasswordDialog(QWidget *parent = nullptr);
+
+private:
+	void submit();
+
+	QLineEdit *_current = nullptr;
+	QLabel *_error = nullptr;
+};
+
+DisablePasswordDialog::DisablePasswordDialog(QWidget *parent)
+: QDialog(parent) {
+	setWindowTitle(QStringLiteral("Plus Mod"));
+	setModal(true);
+	setStyleSheet(QLatin1String(kOverlayStyle));
+	setAttribute(Qt::WA_StyledBackground, true);
+	setMinimumWidth(340);
+
+	auto layout = new QVBoxLayout(this);
+	layout->setContentsMargins(20, 20, 20, 20);
+	layout->setSpacing(10);
+
+	auto title = new QLabel(
+		QStringLiteral("Turn off app lock"),
+		this);
+	title->setObjectName(QStringLiteral("ayuLockTitle"));
+	layout->addWidget(title);
+
+	auto subtitle = new QLabel(
+		QStringLiteral("Enter your current password to turn off the lock."),
+		this);
+	subtitle->setObjectName(QStringLiteral("ayuLockSubtitle"));
+	layout->addWidget(subtitle);
+
+	_current = new QLineEdit(this);
+	_current->setEchoMode(QLineEdit::Password);
+	_current->setPlaceholderText(QStringLiteral("Current password"));
+	_current->setMaxLength(kMaxPasswordLength);
+	layout->addWidget(_current);
+
+	_error = new QLabel(this);
+	_error->setObjectName(QStringLiteral("ayuLockError"));
+	_error->setMinimumHeight(18);
+	layout->addWidget(_error);
+
+	auto buttons = new QHBoxLayout();
+	auto cancel = new QPushButton(QStringLiteral("Cancel"), this);
+	cancel->setStyleSheet(QStringLiteral(
+		"QPushButton { background-color: transparent; color: #8a9aa9; }"));
+	auto ok = new QPushButton(QStringLiteral("Turn off"), this);
+	buttons->addWidget(cancel);
+	buttons->addWidget(ok);
+	layout->addLayout(buttons);
+
+	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+	connect(ok, &QPushButton::clicked, this, [this] { submit(); });
+	connect(_current, &QLineEdit::returnPressed, this, [this] { submit(); });
+
+	_current->setFocus();
+}
+
+void DisablePasswordDialog::submit() {
+	if (!CheckPassword(_current->text())) {
+		_error->setText(QStringLiteral("Wrong current password."));
+		_current->selectAll();
+		_current->setFocus();
+		return;
+	}
+	_current->clear();
+	AyuSettings::getInstance().setPlusModAppLockEnabled(false);
 	accept();
 }
 
@@ -370,6 +453,16 @@ void ClearPassword() {
 
 void ShowSetPasswordDialog() {
 	auto dialog = new SetPasswordDialog();
+	dialog->setAttribute(Qt::WA_DeleteOnClose, true);
+	dialog->exec();
+}
+
+void ShowDisablePasswordDialog() {
+	if (!HasPassword()) {
+		AyuSettings::getInstance().setPlusModAppLockEnabled(false);
+		return;
+	}
+	auto dialog = new DisablePasswordDialog();
 	dialog->setAttribute(Qt::WA_DeleteOnClose, true);
 	dialog->exec();
 }
