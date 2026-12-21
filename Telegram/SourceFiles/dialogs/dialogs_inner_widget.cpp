@@ -145,10 +145,12 @@ enum SelectionBarHit {
 	SelectionBarBetween = 1,
 	SelectionBarMarkRead = 2,
 	SelectionBarCancel = 3,
+	SelectionBarMarkAllRead = 4,
 };
 
 struct SelectionBarRects {
 	QRect all;
+	QRect markAllRead;
 	QRect between;
 	QRect markRead;
 	QRect cancel;
@@ -160,10 +162,15 @@ struct SelectionBarRects {
 	const auto allText = u"Select all"_q;
 	const auto betweenText = u"Select between"_q;
 	const auto markText = u"Mark selected as read"_q;
+	const auto markAllText = u"Mark all chats as read"_q;
 	const auto allW = st::semiboldFont->width(allText) + 20;
 	result.all = QRect(10, 4, allW, kSelectBarHeight - 8);
-	result.showBetween = (count >= 2);
 	auto x = 10 + allW + 8;
+	// PlusMod: "Mark all chats as read" with an icon, right of Select all.
+	const auto markAllW = st::semiboldFont->width(markAllText) + 20 + 28;
+	result.markAllRead = QRect(x, 4, markAllW, kSelectBarHeight - 8);
+	x += markAllW + 8;
+	result.showBetween = (count >= 2);
 	if (result.showBetween) {
 		const auto betweenW = st::semiboldFont->width(betweenText) + 20;
 		result.between = QRect(x, 4, betweenW, kSelectBarHeight - 8);
@@ -171,11 +178,12 @@ struct SelectionBarRects {
 	}
 	const auto cancelW = 32;
 	result.cancel = QRect(w - cancelW - 8, 4, cancelW, kSelectBarHeight - 8);
-	const auto markW = st::semiboldFont->width(markText) + 20 + 28;
+	const auto markW = st::semiboldFont->width(markText) + 20;
+	const auto markX = std::max(x, w - cancelW - 16 - markW);
 	result.markRead = QRect(
-		std::max(x, w - cancelW - 16 - markW),
+		markX,
 		4,
-		markW,
+		std::max(0, std::min(markW, w - cancelW - 16 - markX)),
 		kSelectBarHeight - 8);
 	return result;
 }
@@ -1419,6 +1427,19 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			paintCachedRowOverlays(p, row, cacheKey, context);
 		} else {
 			Ui::RowPainter::Paint(p, row, videoUserpic, context);
+		}
+		if (_dialogSelectMode && isDialogKeySelected(row->key())) {
+			// PlusMod: multi-selected chats get an accent bar and tint,
+			// distinct from the plain hover/active background.
+			auto tint = st::windowActiveTextFg->c;
+			tint.setAlpha(36);
+			p.fillRect(0, 0, fullWidth, row->height(), tint);
+			p.fillRect(
+				0,
+				0,
+				4,
+				row->height(),
+				st::windowActiveTextFg);
 		}
 		if (context.quickActionContext) {
 			context.quickActionContext = nullptr;
@@ -2793,6 +2814,8 @@ void InnerWidget::mousePressEvent(QMouseEvent *e) {
 			} else if (hit == SelectionBarBetween) {
 				selectDialogsBetween();
 			} else if (hit == SelectionBarMarkRead) {
+				markSelectedChatsAsRead();
+			} else if (hit == SelectionBarMarkAllRead) {
 				markAllChatsAsRead();
 			}
 			return;
@@ -4560,6 +4583,129 @@ void InnerWidget::contextMenuEvent(QContextMenuEvent *e) {
 		fillSearchResultMenu(_menu.get(), row.fullId);
 	} else if (row.fullId) {
 		fillFoundMessageMenu(_menu.get(), row.fullId);
+	} else if (_dialogSelectMode && isDialogKeySelected(row.key)) {
+		// PlusMod: bulk actions for the multi-selected chats.
+		const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+		const auto selected = _dialogSelected;
+		const auto count = int(selected.size());
+		addAction(Ui::Menu::MenuCallback::Args{
+			.text = u"Mark selected as read (%1)"_q.arg(count),
+			.handler = crl::guard(this, [=] {
+				markSelectedChatsAsRead();
+			}),
+			.icon = &st::menuIconMarkRead,
+		});
+		auto histories = std::vector<not_null<History*>>();
+		for (const auto &key : selected) {
+			if (const auto history = key.history()) {
+				histories.push_back(history);
+			}
+		}
+		if (!histories.empty()) {
+			const auto allArchived = ranges::all_of(
+				histories,
+				[](not_null<History*> history) {
+					return Window::IsArchived(history);
+				});
+			const auto controller = _controller;
+			addAction(Ui::Menu::MenuCallback::Args{
+				.text = allArchived
+					? u"Unarchive selected (%1)"_q.arg(count)
+					: u"Archive selected (%1)"_q.arg(count),
+				.handler = crl::guard(this, [=] {
+					for (const auto &history : histories) {
+						if (Window::CanArchive(
+								history.get(),
+								history->peer.get())
+							&& Window::IsArchived(history)
+								!= !allArchived) {
+							Window::ToggleHistoryArchived(
+								controller->uiShow(),
+								history,
+								!allArchived);
+						}
+					}
+					clearDialogSelection();
+				}),
+				.icon = allArchived
+					? &st::menuIconUnarchive
+					: &st::menuIconArchive,
+			});
+			const auto filterId = _filterId;
+			const auto allPinned = ranges::all_of(
+				histories,
+				[=](not_null<History*> history) {
+					return history->isPinnedDialog(filterId);
+				});
+			addAction(Ui::Menu::MenuCallback::Args{
+				.text = allPinned
+					? u"Unpin selected (%1)"_q.arg(count)
+					: u"Pin selected (%1)"_q.arg(count),
+				.handler = crl::guard(this, [=] {
+					for (const auto &history : histories) {
+						if (!history->fixedOnTopIndex()
+							&& history->isPinnedDialog(filterId)
+								!= !allPinned) {
+							Window::TogglePinnedThread(
+								controller,
+								not_null<Dialogs::Entry*>(
+									history.get()),
+								filterId,
+								nullptr);
+						}
+					}
+					clearDialogSelection();
+				}),
+				.icon = allPinned
+					? &st::menuIconUnpin
+					: &st::menuIconPin,
+			});
+		}
+		addAction(Ui::Menu::MenuCallback::Args{
+			.text = u"Delete selected (%1)…"_q.arg(count),
+			.handler = crl::guard(this, [=] {
+				_controller->show(Ui::MakeConfirmBox({
+					.text = u"Delete %1 selected chats? "
+						"Chats you created are skipped."_q.arg(count),
+					.confirmed = [=](Fn<void()> &&close) {
+						for (const auto &key : selected) {
+							const auto peer = key.peer();
+							if (!peer || peer->isSelf()) {
+								continue;
+							}
+							if (const auto channel = peer->asChannel()) {
+								if (!channel->amCreator()) {
+									peer->session().api().leaveChannel(
+										channel);
+								}
+							} else if (const auto chat = peer->asChat()) {
+								if (!chat->amCreator()) {
+									peer->session().api()
+										.deleteConversation(peer, false);
+								}
+							} else {
+								peer->session().api()
+									.deleteConversation(peer, false);
+							}
+						}
+						clearDialogSelection();
+						close();
+					},
+					.confirmText = u"Delete"_q,
+					.confirmStyle = &st::attentionBoxButton,
+				}), Ui::LayerOption::CloseOther);
+			}),
+			.icon = &st::menuIconDeleteAttention,
+			.isAttention = true,
+		});
+		Window::AddSeparatorAndShiftUp(addAction);
+		addAction(Ui::Menu::MenuCallback::Args{
+			.text = u"Clear selection"_q,
+			.handler = crl::guard(this, [=] {
+				clearDialogSelection();
+			}),
+			.icon = &st::menuIconSelect,
+		});
 	} else {
 		const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
 		if (row.key) {
@@ -4724,7 +4870,7 @@ void InnerWidget::selectDialogsBetween() {
 	update();
 }
 
-void InnerWidget::markAllChatsAsRead() {
+void InnerWidget::markSelectedChatsAsRead() {
 	if (_dialogSelected.empty()) {
 		return;
 	}
@@ -4746,6 +4892,30 @@ void InnerWidget::markAllChatsAsRead() {
 	}), Ui::LayerOption::CloseOther);
 }
 
+void InnerWidget::markAllChatsAsRead() {
+	// PlusMod: mark every chat in the list as read, always confirmed.
+	auto threads = std::vector<not_null<Data::Thread*>>();
+	for (const auto &row : _shownList->all()) {
+		if (const auto thread = row->key().thread()) {
+			threads.push_back(thread);
+		}
+	}
+	if (threads.empty()) {
+		return;
+	}
+	const auto count = int(threads.size());
+	_controller->show(Ui::MakeConfirmBox({
+		.text = u"Mark all %1 chats as read?"_q.arg(count),
+		.confirmed = [=](Fn<void()> &&close) {
+			for (const auto &thread : threads) {
+				MarkAsReadMenu::MarkAsReadThread(thread);
+			}
+			close();
+		},
+		.confirmText = u"Mark all as read"_q,
+	}), Ui::LayerOption::CloseOther);
+}
+
 int InnerWidget::dialogBarHit(QPoint pos) const {
 	if (!_dialogSelectMode
 		|| pos.y() < 0
@@ -4760,6 +4930,9 @@ int InnerWidget::dialogBarHit(QPoint pos) const {
 	}
 	if (rects.markRead.contains(pos)) {
 		return SelectionBarMarkRead;
+	}
+	if (rects.markAllRead.contains(pos)) {
+		return SelectionBarMarkAllRead;
 	}
 	if (rects.showBetween && rects.between.contains(pos)) {
 		return SelectionBarBetween;
@@ -4800,11 +4973,17 @@ void InnerWidget::paintDialogSelectionBar(Painter &p) const {
 	if (rects.showBetween) {
 		paintText(rects.between, u"Select between"_q, SelectionBarBetween);
 	}
+	paintText(
+		rects.markRead,
+		st::semiboldFont->elided(
+			u"Mark selected as read"_q,
+			rects.markRead.width() - 8),
+		SelectionBarMarkRead);
 
 	// "Mark all chats as read" - with a drawn check mark icon.
 	{
-		const auto r = rects.markRead;
-		paintHover(r, SelectionBarMarkRead);
+		const auto r = rects.markAllRead;
+		paintHover(r, SelectionBarMarkAllRead);
 		const auto icon = QRect(r.x() + 8, r.y() + (r.height() - 18) / 2, 18, 18);
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(st::windowActiveTextFg->c, 1.5));

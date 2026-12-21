@@ -949,6 +949,10 @@ topBarInfo: IconButton(topBarSearch) {
 	icon: icon {{ "top_bar_profile", menuIconFg }};
 	iconOver: icon {{ "top_bar_profile", menuIconFgOver }};
 }
+topBarDownloadManager: IconButton(topBarSearch) {
+	icon: icon {{ "menu/download", menuIconFg }};
+	iconOver: icon {{ "menu/download", menuIconFgOver }};
+}
 topBarInfoActive: icon {{ "top_bar_profile", windowActiveTextFg }};
 topBarActionSkip: 10px;
 topBarActionButtonLargeRadius: 8px;

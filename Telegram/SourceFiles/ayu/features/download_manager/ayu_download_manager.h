@@ -53,6 +53,25 @@ void AddMessages(
 	not_null<Main::Session*> session,
 	const std::vector<FullMsgId> &ids);
 
+// PlusMod: start downloading one message right away, like the direct
+// "Download" action for files, bypassing the queue pause and limit.
+void DownloadNow(not_null<Main::Session*> session, FullMsgId id);
+
+struct Counts {
+	int queued = 0;
+	int downloading = 0;
+	int done = 0;
+	int failed = 0;
+	bool paused = false;
+	[[nodiscard]] bool empty() const {
+		return !queued && !downloading && !done && !failed;
+	}
+};
+
+[[nodiscard]] Counts GetCounts(
+	not_null<Main::Session*> session,
+	PeerId peerId);
+
 [[nodiscard]] Snapshot Get(
 	not_null<Main::Session*> session,
 	PeerId peerId);

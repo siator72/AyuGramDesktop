@@ -198,6 +198,9 @@ protected:
 	virtual void prepareViewHook() = 0;
 	virtual void updateRowHook(not_null<Row*> row) {
 	}
+	// PlusMod: lets the forward box re-sort rows after each rebuild.
+	virtual void rebuildRowsHook() {
+	}
 	virtual QString emptyBoxText() const;
 
 private:

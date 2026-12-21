@@ -28,6 +28,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_media_view.h"
 
+// AyuGram includes
+#include "ayu/ayu_settings.h"
+
+
 namespace Media {
 namespace View {
 namespace {
@@ -308,7 +312,12 @@ GroupThumbs::Thumb::Thumb(
 , _photoMedia(photo->createMediaView())
 , _origin(origin) {
 	_link = std::make_shared<LambdaClickHandler>(std::move(handler));
-	_photoMedia->wanted(Data::PhotoSize::Thumbnail, origin);
+	// PlusMod: don't preload other album items, not even their thumbs,
+	// when the user disabled media preload. Already-loaded thumbs show.
+	if (!AyuSettings::getInstance().disableMediaPreload()
+		|| _photoMedia->image(Data::PhotoSize::Thumbnail)) {
+		_photoMedia->wanted(Data::PhotoSize::Thumbnail, origin);
+	}
 	validateImage();
 }
 
@@ -321,7 +330,10 @@ GroupThumbs::Thumb::Thumb(
 , _documentMedia(document->createMediaView())
 , _origin(origin) {
 	_link = std::make_shared<LambdaClickHandler>(std::move(handler));
-	_documentMedia->thumbnailWanted(origin);
+	if (!AyuSettings::getInstance().disableMediaPreload()
+		|| _documentMedia->thumbnail()) {
+		_documentMedia->thumbnailWanted(origin);
+	}
 	validateImage();
 }
 
