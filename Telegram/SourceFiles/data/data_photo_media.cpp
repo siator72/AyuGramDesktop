@@ -19,6 +19,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
 
+// AyuGram includes
+#include "ayu/ayu_settings.h"
+
+
 namespace Data {
 
 PhotoMedia::PhotoMedia(not_null<PhotoData*> owner)
@@ -166,9 +170,20 @@ bool PhotoMedia::autoLoadThumbnailAllowed(not_null<PeerData*> peer) const {
 void PhotoMedia::automaticLoad(
 		FileOrigin origin,
 		const HistoryItem *item) {
-	if (item) {
-		automaticLoad(origin, item->history()->peer);
+	if (!item) {
+		return;
 	}
+	// PlusMod: with media preload disabled, album items are not
+	// downloaded in full just by being shown in the chat; the opened
+	// item still loads on demand in the viewer.
+	if (item->groupId().value
+		&& AyuSettings::getInstance().disableMediaPreload()) {
+		if (!loaded() && !_owner->cancelled()) {
+			_owner->load(origin, LoadFromLocalOnly, true);
+		}
+		return;
+	}
+	automaticLoad(origin, item->history()->peer);
 }
 
 void PhotoMedia::automaticLoad(

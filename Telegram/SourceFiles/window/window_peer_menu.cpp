@@ -73,6 +73,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "dialogs/dialogs_key.h"
+#include "dialogs/dialogs_three_state_icon.h"
 #include "export/export_manager.h"
 #include "history/view/controls/history_view_forward_panel.h"
 #include "history/view/history_view_context_menu.h"
@@ -146,7 +147,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtWidgets/QApplication>
 
+#include <algorithm>
+#include <map>
+
 // AyuGram includes
+#include "ayu/ayu_settings.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/ui/context_menu/context_menu.h"
 #include "ayu/utils/qt_key_modifiers_extended.h"
@@ -2872,6 +2877,7 @@ object_ptr<Ui::BoxContent> PrepareChooseRecipientBox(
 	public:
 		using Chosen = not_null<Data::Thread*>;
 
+
 		Controller(
 			not_null<Main::Session*> session,
 			FnMut<void(Chosen)> callback,
@@ -3137,6 +3143,74 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	if (msgIds.empty()) {
 		return nullptr;
 	}
+	if (msgIds.size() > 1) {
+		// PlusMod: forwarding several selected messages uses the ShareBox
+		// 4-column chat grid, so pins/order are shared with Share and the
+		// right-click pin menu works here too.
+		const auto history = itemsList.front()->history();
+		auto rights = std::vector<ChatRestriction>();
+		auto requiresInline = false;
+		for (const auto &item : itemsList) {
+			rights.push_back(item->requiredSendRight());
+			requiresInline = requiresInline
+				|| item->requiresSendInlineRight();
+		}
+		auto filterCallback = [=](not_null<Data::Thread*> thread) {
+			if (const auto user = thread->peer()->asUser()) {
+				if (user->canSendIgnoreMoneyRestrictions()) {
+					return true;
+				}
+			}
+			for (const auto right : rights) {
+				if (!Data::CanSend(thread, right)) {
+					return false;
+				}
+			}
+			return !requiresInline
+				|| Data::CanSend(thread, ChatRestriction::SendInline);
+		};
+		const auto send = ShareBox::DefaultForwardCallback(
+			show,
+			history,
+			msgIds);
+		auto submitCallback = [=](
+				std::vector<not_null<Data::Thread*>> &&result,
+				Fn<bool()> checkPaid,
+				TextWithTags comment,
+				Api::SendOptions options,
+				Data::ForwardOptions forwardOptions) {
+			send(
+				std::move(result),
+				std::move(checkPaid),
+				std::move(comment),
+				options,
+				forwardOptions);
+			if (successCallback) {
+				successCallback();
+			}
+		};
+		return show->show(
+			Box<ShareBox>(ShareBox::Descriptor{
+				.session = session,
+				.countMessagesCallback
+					= ShareBox::DefaultForwardCountMessages(
+						history,
+						msgIds),
+				.submitCallback = std::move(submitCallback),
+				.filterCallback = std::move(filterCallback),
+				.titleOverride = tr::lng_forward_choose(),
+				.forwardOptions = {
+					.sendersCount = sendersCount,
+					.captionsCount = captionsCount,
+					.show = showForwardOptions,
+					.dropNames = (draft.options
+						!= Data::ForwardOptions::PreserveInfo),
+				},
+				.moneyRestrictionError
+					= ShareMessageMoneyRestrictionError(),
+			}),
+			Ui::LayerOption::CloseOther);
+	}
 	const auto suggestedChannel = [&]() -> ChannelData* {
 		const auto peer = itemsList.front()->history()->peer;
 		return peer->amMonoforumAdmin() ? peer->monoforumBroadcast() : nullptr;
@@ -3242,6 +3316,45 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 	public:
 		using Chosen = not_null<Data::Thread*>;
 
+		// PlusMod: same pinned order as Share (shared AyuSettings key),
+		// with a small pin icon on the userpic.
+		class PinnedRow final : public ChatsListBoxController::Row {
+		public:
+			PinnedRow(
+				not_null<History*> history,
+				const style::PeerListItem *maybeLockedSt)
+			: Row(history, maybeLockedSt) {
+			}
+
+			void paintUserpicOverlay(
+					Painter &p,
+					const style::PeerListItem &itemSt,
+					int x,
+					int y,
+					int outerWidth) override {
+				Row::paintUserpicOverlay(p, itemSt, x, y, outerWidth);
+				const auto &order
+					= AyuSettings::getInstance().sharePinnedOrder();
+				const auto key = int64(peer()->id.value);
+				if (std::find(order.begin(), order.end(), key)
+						== order.end()) {
+					return;
+				}
+				const auto &icon = Dialogs::ThreeStateIcon(
+					st::dialogsPinnedIcon,
+					false,
+					false);
+				const auto area = style::rtlrect(
+					x + itemSt.photoSize - icon.width() + 2,
+					y - icon.height() / 3,
+					icon.width(),
+					icon.height(),
+					outerWidth);
+				icon.paintInCenter(p, area);
+			}
+
+		};
+
 		Controller(
 			not_null<Main::Session*> session,
 			ChannelData *suggestedChannel)
@@ -3257,8 +3370,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 
 		std::unique_ptr<PeerListRow> createRestoredRow(
 				not_null<PeerData*> peer) override final {
-			return ChooseRecipientBoxController::createRow(
-				peer->owner().history(peer));
+			return createRow(peer->owner().history(peer));
 		}
 
 		using PeerListController::setSearchNoResultsText;
@@ -3295,21 +3407,77 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 		base::unique_qptr<Ui::PopupMenu> rowContextMenu(
 				QWidget *parent,
 				not_null<PeerListRow*> row) override final {
+			auto menu = base::make_unique_q<Ui::PopupMenu>(
+				parent,
+				st::popupMenuWithIcons);
 			if (!row->checked()
 				&& !row->peer()->isForum()
 				&& !row->peer()->isMonoforum()
 				&& !JoinedCommunityChats(row->peer())) {
-				auto menu = base::make_unique_q<Ui::PopupMenu>(
-					parent,
-					st::popupMenuWithIcons);
 				menu->addAction(tr::lng_bot_choose_chat(tr::now), [=] {
 					delegate()->peerListSetRowChecked(row, true);
 					_selectionChanges.fire({});
 					refreshSuggestionChecked();
 				}, &st::menuIconSelect);
-				return menu;
+				menu->addSeparator();
 			}
-			return nullptr;
+			// PlusMod: pin/order menu shared with Share.
+			const auto key = int64(row->peer()->id.value);
+			const auto order = AyuSettings::getInstance().sharePinnedOrder();
+			auto position = -1;
+			for (auto i = 0, count = int(order.size()); i != count; ++i) {
+				if (order[i] == key) {
+					position = i;
+					break;
+				}
+			}
+			const auto pinned = (position >= 0);
+			menu->addAction(
+				pinned ? u"Unpin"_q : u"Pin to top"_q,
+				[=] {
+					auto next
+						= AyuSettings::getInstance().sharePinnedOrder();
+					auto found = false;
+					for (auto i = next.begin(); i != next.end();) {
+						if (*i == key) {
+							i = next.erase(i);
+							found = true;
+						} else {
+							++i;
+						}
+					}
+					if (!found) {
+						next.insert(next.begin(), key);
+					}
+					setPinnedOrder(std::move(next));
+				});
+			if (pinned) {
+				const auto move = [=](int delta) {
+					auto next
+						= AyuSettings::getInstance().sharePinnedOrder();
+					auto from = -1;
+					for (auto i = 0, count = int(next.size());
+							i != count; ++i) {
+						if (next[i] == key) {
+							from = i;
+							break;
+						}
+					}
+					const auto to = from + delta;
+					if (from < 0 || to < 0 || to >= int(next.size())) {
+						return;
+					}
+					std::swap(next[from], next[to]);
+					setPinnedOrder(std::move(next));
+				};
+				menu->addAction(u"Move up"_q, [=] { move(-1); });
+				menu->addAction(u"Move down"_q, [=] { move(1); });
+			}
+			menu->addSeparator();
+			menu->addAction(u"Reset order"_q, [=] {
+				setPinnedOrder({});
+			});
+			return menu;
 		}
 
 		void setSuggestionShown(bool shown) {
@@ -3337,6 +3505,56 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			}
 		}
 
+		std::unique_ptr<ChatsListBoxController::Row> createRow(
+				not_null<History*> history) override final {
+			if (!ChooseRecipientBoxController::createRow(history)) {
+				return nullptr;
+			}
+			auto result = std::make_unique<PinnedRow>(
+				history,
+				&computeListSt().item);
+			if (const auto info = JoinedCommunityChats(history->peer)) {
+				result->setCustomStatus(tr::lng_community_chats(
+					tr::now,
+					lt_count,
+					int(info->histories().size())));
+			}
+			return result;
+		}
+
+		void rebuildRowsHook() override final {
+			sortPinnedRows();
+		}
+
+		void sortPinnedRows() {
+			const auto order = AyuSettings::getInstance().sharePinnedOrder();
+			if (order.empty()) {
+				return;
+			}
+			auto index = std::map<int64, int>();
+			for (auto i = 0, count = int(order.size()); i != count; ++i) {
+				index.emplace(order[i], i);
+			}
+			delegate()->peerListSortRows(
+				[&](const PeerListRow &a, const PeerListRow &b) {
+					const auto ia = index.find(int64(a.peer()->id.value));
+					const auto ib = index.find(int64(b.peer()->id.value));
+					const auto pa = (ia != index.end());
+					const auto pb = (ib != index.end());
+					if (pa != pb) {
+						return pa;
+					}
+					return pa && (ia->second < ib->second);
+				});
+		}
+
+		void setPinnedOrder(std::vector<int64> order) {
+			AyuSettings::getInstance().setSharePinnedOrder(
+				std::move(order));
+			sortPinnedRows();
+			delegate()->peerListRefreshRows();
+		}
+
 	private:
 		void setupSuggestion() {
 			const auto channel = _suggestedChannel;
@@ -3359,7 +3577,7 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 				SuggestionController
 			>(history, SuggestionController::Callbacks{
 				.createRow = [=] {
-					return ChooseRecipientBoxController::createRow(history);
+					return createRow(history);
 				},
 				.clicked = [=] {
 					suggestionClicked();
@@ -3475,6 +3693,31 @@ base::weak_qptr<Ui::BoxContent> ShowForwardMessagesBox(
 			addList(session->data().contactsNoChatsList());
 		} else {
 			addList(session->data().chatsFilters().chatsList(id)->indexed());
+		}
+		// PlusMod: pinned chats first in filter tabs too, like Share.
+		{
+			const auto order
+				= AyuSettings::getInstance().sharePinnedOrder();
+			if (!order.empty()) {
+				auto index = std::map<int64, int>();
+				for (auto i = 0, count = int(order.size());
+						i != count; ++i) {
+					index.emplace(order[i], i);
+				}
+				std::stable_sort(
+					state->list.begin(),
+					state->list.end(),
+					[&](not_null<PeerData*> a, not_null<PeerData*> b) {
+						const auto ia = index.find(int64(a->id.value));
+						const auto ib = index.find(int64(b->id.value));
+						const auto pa = (ia != index.end());
+						const auto pb = (ib != index.end());
+						if (pa != pb) {
+							return pa;
+						}
+						return pa && (ia->second < ib->second);
+					});
+			}
 		}
 		box->peerListContent()->restoreState(std::move(state));
 	};

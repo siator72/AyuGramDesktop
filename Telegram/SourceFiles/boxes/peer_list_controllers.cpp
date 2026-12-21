@@ -479,6 +479,7 @@ void ChatsListBoxController::rebuildRows() {
 			});
 		}
 	}
+	rebuildRowsHook();
 	checkForEmptyRows();
 	delegate()->peerListRefreshRows();
 }

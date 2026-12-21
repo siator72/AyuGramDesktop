@@ -386,11 +386,15 @@ void AddPhotoActions(
 			}
 		}, &st::menuIconCopy);
 	}
-	if (item) {
+	if (item
+		&& !list->hasCopyMediaRestriction(item)
+		&& !ItemHasTtl(item)) {
+		// PlusMod: direct download for photos too, next to Save image,
+		// starting right away like the direct Download for files.
 		const auto id = item->fullId();
 		const auto session = &photo->session();
 		menu->addAction(u"Download"_q, crl::guard(menu, [=] {
-			AyuDownloadManager::AddMessages(session, { id });
+			AyuDownloadManager::DownloadNow(session, id);
 		}), &st::menuIconDownload);
 	}
 	if (photo->hasAttachedStickers()) {

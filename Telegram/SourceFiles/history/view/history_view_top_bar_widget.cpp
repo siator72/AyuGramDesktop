@@ -74,10 +74,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_info.h"
 #include "styles/style_window.h"
 
+#include <QtCore/QStringList>
 #include <QtGui/QWindow>
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/download_manager/ayu_download_manager.h"
 #include "boxes/peers/edit_participants_box.h"
 #include "data/data_chat_filters.h"
 #include "history/admin_log/history_admin_log_section.h"
@@ -140,6 +142,7 @@ TopBarWidget::TopBarWidget(
 , _call(this, st::topBarCall)
 , _groupCall(this, st::topBarGroupCall)
 , _search(this, st::topBarSearch)
+, _downloadManager(this, st::topBarDownloadManager)
 , _infoToggle(this, st::topBarInfo)
 , _menuToggle(this, st::topBarMenuToggle)
 , _recentActions(this, st::topBarRecentActions)
@@ -179,6 +182,19 @@ TopBarWidget::TopBarWidget(
 	_menuToggle->addClickHandler([=](auto) { showPeerMenu(); });
 	_menuToggle->setAcceptBoth(true, true);
 	_infoToggle->setClickedCallback([=] { toggleInfoSection(); });
+	_downloadManager->setAccessibleName(u"Download manager"_q);
+	_downloadManager->setClickedCallback([=] {
+		const auto peer = _activeChat.key.peer();
+		if (peer) {
+			AyuDownloadManager::ShowBox(_controller, peer->id);
+		} else {
+			AyuDownloadManager::ShowBox(_controller);
+		}
+	});
+	AyuDownloadManager::Updates(&controller->session(
+	)) | rpl::on_next([=] {
+		update();
+	}, lifetime());
 
 	_recentActions->setClickedCallback([=] {
 		const auto peer = _activeChat.key.peer();
@@ -773,7 +789,39 @@ void TopBarWidget::paintTopBar(Painter &p) {
 				width(),
 				st::historyStatusFgTyping,
 				now)) {
-			paintStatus(p, statusleft, statustop, statuswidth, width());
+			// PlusMod: download counter under the chat title while this
+			// chat has queued/active/finished downloads.
+			const auto counts = AyuDownloadManager::GetCounts(
+				&_controller->session(),
+				namePeer->id);
+			if (!counts.empty()) {
+				auto parts = QStringList();
+				if (counts.downloading) {
+					parts.push_back(u"Downloading %1"_q.arg(
+						counts.downloading));
+				}
+				if (counts.queued) {
+					parts.push_back((counts.paused
+						? u"Paused %1"_q
+						: u"Queued %1"_q).arg(counts.queued));
+				}
+				if (counts.done) {
+					parts.push_back(u"Done %1"_q.arg(counts.done));
+				}
+				if (counts.failed) {
+					parts.push_back(u"Failed %1"_q.arg(counts.failed));
+				}
+				p.setPen(st::windowActiveTextFg);
+				p.drawTextLeft(
+					statusleft,
+					statustop,
+					width(),
+					st::dialogsTextFont->elided(
+						parts.join(u" · "_q),
+						statuswidth));
+			} else {
+				paintStatus(p, statusleft, statustop, statuswidth, width());
+			}
 		}
 	}
 }
@@ -1209,6 +1257,9 @@ void TopBarWidget::updateSearchVisibility() {
 		|| (_activeChat.section == Section::SavedSublist
 			&& _activeChat.key.sublist());
 	_search->setVisible(searchAllowedMode && !_chooseForReportReason);
+	// PlusMod: download manager icon next to the in-chat search icon.
+	_downloadManager->setVisible(
+		searchAllowedMode && !_chooseForReportReason);
 }
 
 void TopBarWidget::updateInfoButtonVisibility() {
@@ -1410,6 +1461,10 @@ void TopBarWidget::updateControlsGeometry() {
 	_search->moveToRight(_rightTaken, otherButtonsTop);
 	if (!_search->isHidden()) {
 		_rightTaken += _search->width() + st::topBarCallSkip;
+	}
+	_downloadManager->moveToRight(_rightTaken, otherButtonsTop);
+	if (!_downloadManager->isHidden()) {
+		_rightTaken += _downloadManager->width() + st::topBarCallSkip;
 	}
 
 	updateMembersShowArea();

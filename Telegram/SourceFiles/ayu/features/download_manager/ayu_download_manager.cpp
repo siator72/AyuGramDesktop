@@ -36,6 +36,9 @@
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtGui/QMouseEvent>
+#include <QtGui/QWheelEvent>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QScrollBar>
 
 #include <algorithm>
 #include <map>
@@ -81,6 +84,8 @@ public:
 	explicit Manager(not_null<Main::Session*> session);
 
 	void add(FullMsgId id);
+	void downloadNow(FullMsgId id);
+	[[nodiscard]] Counts counts(PeerId peerId);
 	[[nodiscard]] Snapshot snapshot(PeerId peerId);
 	void setPaused(PeerId peerId, bool paused);
 	void remove(PeerId peerId, int index);
@@ -88,6 +93,7 @@ public:
 	void clearFinished(PeerId peerId);
 	void clearAll(PeerId peerId, bool deleteFiles);
 	void pump();
+	void enforceLimit();
 	void notify() {
 		_updates.fire({});
 	}
@@ -101,6 +107,7 @@ private:
 		return _queues[peerId];
 	}
 	void startEntry(Entry &entry);
+	void cancelEntry(Entry &entry);
 	void checkPending();
 
 	not_null<Main::Session*> _session;
@@ -157,6 +164,81 @@ void Manager::add(FullMsgId id) {
 	pump();
 }
 
+void Manager::downloadNow(FullMsgId id) {
+	add(id);
+	const auto item = _session->data().message(id);
+	if (!item) {
+		return;
+	}
+	const auto peerId = item->history()->peer->id;
+	auto &queue = queueFor(peerId);
+	for (auto &entry : queue.items) {
+		if (entry.origin != id) {
+			continue;
+		}
+		if (entry.state == State::Failed) {
+			entry.state = State::Queued;
+		}
+		if (entry.state == State::Queued) {
+			// PlusMod: an explicit direct download starts right away, even
+			// when the queue is paused or the parallel limit is reached.
+			startEntry(entry);
+			_updates.fire({});
+		}
+		return;
+	}
+}
+
+Counts Manager::counts(PeerId peerId) {
+	auto result = Counts();
+	const auto it = _queues.find(peerId);
+	if (it == _queues.end()) {
+		return result;
+	}
+	result.paused = it->second.paused;
+	for (const auto &entry : it->second.items) {
+		switch (entry.state) {
+		case State::Queued: ++result.queued; break;
+		case State::Downloading: ++result.downloading; break;
+		case State::Done: ++result.done; break;
+		case State::Failed: ++result.failed; break;
+		}
+	}
+	return result;
+}
+
+void Manager::cancelEntry(Entry &entry) {
+	if (entry.state != State::Downloading) {
+		return;
+	}
+	// PlusMod: leave the Downloading state before cancelling, so the
+	// synchronous downloaderTaskFinished() from cancel() cannot mark a
+	// partial file as Done or double-count the active slot.
+	entry.state = State::Queued;
+	auto shared = false;
+	for (auto &single : _queues) {
+		for (auto &other : single.second.items) {
+			if (&other != &entry
+				&& other.state == State::Downloading
+				&& ((entry.document && other.document == entry.document)
+					|| (entry.photo && other.photo == entry.photo))) {
+				shared = true;
+			}
+		}
+	}
+	if (!shared && entry.document && entry.document->loading()) {
+		entry.document->cancel();
+	}
+	if (!shared && entry.photo && entry.photo->loading()) {
+		entry.photo->cancel();
+	}
+	entry.view = nullptr;
+	--_active;
+	if (_active < 0) {
+		_active = 0;
+	}
+}
+
 void Manager::pump() {
 	const auto limit = std::max(1, GlobalParallel);
 	for (auto &single : _queues) {
@@ -172,6 +254,19 @@ void Manager::pump() {
 				continue;
 			}
 			startEntry(entry);
+		}
+	}
+}
+
+void Manager::enforceLimit() {
+	// PlusMod: lowering the parallel limit stops the excess downloads.
+	for (auto &single : _queues) {
+		auto &items = single.second.items;
+		for (auto i = int(items.size()) - 1; i >= 0; --i) {
+			if (_active <= std::max(1, GlobalParallel)) {
+				return;
+			}
+			cancelEntry(items[i]);
 		}
 	}
 }
@@ -192,6 +287,12 @@ void Manager::startEntry(Entry &entry) {
 			+ u'_'
 			+ entry.name;
 		entry.document->save(entry.origin, entry.path, LoadFromCloudOrLocal, false);
+		if (!entry.document->loading()
+			&& !entry.document->cancelled()
+			&& QFile::exists(entry.path)) {
+			entry.state = State::Done;
+			return;
+		}
 		entry.state = State::Downloading;
 		++_active;
 	} else if (entry.photo) {
@@ -202,6 +303,13 @@ void Manager::startEntry(Entry &entry) {
 			return;
 		}
 		entry.view->wanted(Data::PhotoSize::Large, entry.origin);
+		if (entry.view->loaded()) {
+			entry.state = entry.view->saveToFile(entry.path)
+				? State::Done
+				: State::Failed;
+			entry.view = nullptr;
+			return;
+		}
 		entry.state = State::Downloading;
 		++_active;
 	}
@@ -217,7 +325,8 @@ void Manager::checkPending() {
 			}
 			if (entry.document) {
 				if (!entry.document->loading()) {
-					entry.state = QFile::exists(entry.path)
+					entry.state = (!entry.document->cancelled()
+						&& QFile::exists(entry.path))
 						? State::Done
 						: State::Failed;
 					--_active;
@@ -230,7 +339,9 @@ void Manager::checkPending() {
 					entry.view = nullptr;
 					--_active;
 					changed = true;
-				} else if (entry.photo && entry.photo->cancelled()) {
+				} else if (entry.photo
+					&& (entry.photo->cancelled()
+						|| entry.photo->failed(Data::PhotoSize::Large))) {
 					// PlusMod: don't let a failed/cancelled photo block the queue forever.
 					entry.state = State::Failed;
 					entry.view = nullptr;
@@ -274,6 +385,13 @@ Snapshot Manager::snapshot(PeerId peerId) {
 void Manager::setPaused(PeerId peerId, bool paused) {
 	auto &queue = queueFor(peerId);
 	queue.paused = paused;
+	if (paused) {
+		// PlusMod: Pause really stops the active downloads of this queue;
+		// they go back to Queued and Resume restarts them to the same path.
+		for (auto &entry : queue.items) {
+			cancelEntry(entry);
+		}
+	}
 	_updates.fire({});
 	if (!paused) {
 		pump();
@@ -289,9 +407,7 @@ void Manager::remove(PeerId peerId, int index) {
 	if (index < 0 || index >= int(items.size())) {
 		return;
 	}
-	if (items[index].state == State::Downloading) {
-		--_active;
-	}
+	cancelEntry(items[index]);
 	items.erase(items.begin() + index);
 	_updates.fire({});
 	pump();
@@ -333,9 +449,7 @@ void Manager::clearAll(PeerId peerId, bool deleteFiles) {
 		return;
 	}
 	for (auto &entry : it->second.items) {
-		if (entry.state == State::Downloading) {
-			--_active;
-		}
+		cancelEntry(entry);
 		if (deleteFiles && !entry.path.isEmpty()) {
 			QFile::remove(entry.path);
 		}
@@ -362,6 +476,9 @@ Manager &GetManager(not_null<Main::Session*> session) {
 	auto manager = std::make_unique<Manager>(session);
 	const auto raw = manager.get();
 	registry.emplace(session.get(), std::move(manager));
+	session->lifetime().add([rawSession = session.get()] {
+		Registry().erase(rawSession);
+	});
 	return *raw;
 }
 
@@ -382,6 +499,7 @@ private:
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
+	void wheelEvent(QWheelEvent *e) override;
 
 	void reload();
 	[[nodiscard]] int heightFor(int count) const;
@@ -653,6 +771,45 @@ void Widget::mouseReleaseEvent(QMouseEvent *e) {
 	}
 }
 
+void Widget::wheelEvent(QWheelEvent *e) {
+	if (_dragIndex < 0) {
+		e->ignore();
+		return;
+	}
+	// PlusMod: while dragging a row, the mouse wheel scrolls the box so
+	// long queues can be reordered beyond the visible area.
+	auto *area = static_cast<QScrollArea*>(nullptr);
+	for (auto *parent = parentWidget(); parent; parent = parent->parentWidget()) {
+		area = qobject_cast<QScrollArea*>(parent);
+		if (area) {
+			break;
+		}
+	}
+	if (!area) {
+		e->ignore();
+		return;
+	}
+	const auto delta = e->angleDelta().y();
+	if (!delta) {
+		e->ignore();
+		return;
+	}
+	auto *bar = area->verticalScrollBar();
+	bar->setValue(bar->value() - delta / 2);
+	e->accept();
+	const auto pos = mapFromGlobal(QCursor::pos());
+	const auto count = int(_snap.items.size());
+	if (count >= 2 && pos.y() >= kHeaderHeight) {
+		auto target = (pos.y() - kHeaderHeight) / kRowHeight;
+		target = std::clamp(target, 0, count - 1);
+		if (target != _dragIndex) {
+			const auto from = _dragIndex;
+			_dragIndex = target;
+			Move(_session, _peerId, from, target);
+		}
+	}
+}
+
 void FillDownloadManagerBox(
 		not_null<Ui::GenericBox*> box,
 		not_null<Window::SessionController*> controller,
@@ -678,6 +835,14 @@ void AddMessages(
 	}
 }
 
+void DownloadNow(not_null<Main::Session*> session, FullMsgId id) {
+	GetManager(session).downloadNow(id);
+}
+
+Counts GetCounts(not_null<Main::Session*> session, PeerId peerId) {
+	return GetManager(session).counts(peerId);
+}
+
 Snapshot Get(not_null<Main::Session*> session, PeerId peerId) {
 	return GetManager(session).snapshot(peerId);
 }
@@ -691,6 +856,7 @@ void SetPaused(
 
 void SetParallel(not_null<Main::Session*> session, int count) {
 	GlobalParallel = std::clamp(count, 1, 16);
+	GetManager(session).enforceLimit();
 	for (auto &single : Registry()) {
 		if (single.second) {
 			single.second->notify();

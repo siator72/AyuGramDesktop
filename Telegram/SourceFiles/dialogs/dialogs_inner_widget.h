@@ -681,6 +681,7 @@ private:
 	void clearDialogSelection();
 	void selectAllDialogs();
 	void selectDialogsBetween();
+	void markSelectedChatsAsRead();
 	void markAllChatsAsRead();
 	[[nodiscard]] std::vector<Key> orderedShownKeys() const;
 	[[nodiscard]] int dialogBarHit(QPoint pos) const;

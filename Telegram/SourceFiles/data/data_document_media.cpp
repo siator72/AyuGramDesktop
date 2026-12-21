@@ -32,6 +32,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QBuffer>
 #include <QtGui/QImageReader>
 
+// AyuGram includes
+#include "ayu/ayu_settings.h"
+
+
 namespace Data {
 namespace {
 
@@ -338,7 +342,12 @@ void DocumentMedia::automaticLoad(
 			: Data::AutoDownload::Should(
 				_owner->session().settings().autoDownload(),
 				_owner));
-	const auto loadFromCloud = shouldLoadFromCloud
+	// PlusMod: with media preload disabled, album documents/videos are
+	// not downloaded in full just by being shown in the chat.
+	const auto preloadDisabled = item
+		&& item->groupId().value
+		&& AyuSettings::getInstance().disableMediaPreload();
+	const auto loadFromCloud = (shouldLoadFromCloud && !preloadDisabled)
 		? LoadFromCloudOrLocal
 		: LoadFromLocalOnly;
 	if (_owner->loading()) {
