@@ -21,6 +21,7 @@
 #include "history/history.h"
 #include "history/history_item.h"
 #include "main/main_session.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/layers/box_content.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
@@ -594,7 +595,18 @@ void Widget::mousePressEvent(QMouseEvent *e) {
 		return;
 	}
 	if (footerRect(2).contains(pos)) {
-		ClearAll(_session, _peerId, true);
+		const auto session = _session;
+		const auto peerId = _peerId;
+		_controller->show(Ui::MakeConfirmBox({
+			.text = u"Delete the downloaded files for this chat? "
+				"This cannot be undone."_q,
+			.confirmed = [=](Fn<void()> &&close) {
+				ClearAll(session, peerId, true);
+				close();
+			},
+			.confirmText = u"Delete"_q,
+			.confirmStyle = &st::attentionBoxButton,
+		}), Ui::LayerOption::CloseOther);
 		return;
 	}
 	const auto count = int(_snap.items.size());

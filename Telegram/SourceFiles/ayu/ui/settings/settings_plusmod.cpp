@@ -50,6 +50,10 @@ void BuildPlusMod(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 				AyuAppLock::ShowSetPasswordDialog();
 				return;
 			}
+			if (!value && !settings.plusModAppLockHash().isEmpty()) {
+				AyuAppLock::ShowDisablePasswordDialog();
+				return;
+			}
 			settings.setPlusModAppLockEnabled(value);
 		},
 	});

@@ -433,7 +433,7 @@ void Manager::start(not_null<PeerData*> peer) {
 	const auto raw = task.get();
 	_tasks[peerId] = std::move(task);
 
-	task->updates() | rpl::on_next([=] {
+	raw->updates() | rpl::on_next([=] {
 		_updates.fire({});
 	}, _lifetime);
 
